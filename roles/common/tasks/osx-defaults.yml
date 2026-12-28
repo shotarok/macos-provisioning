@@ -106,14 +106,14 @@
   community.general.osx_defaults:
     key: com.apple.mouse.scaling
     type: float
-    value: 3
+    value: 2.5
   tags: [mouse, osx_defaults]
 
 - name: Configure trackpad speed
   community.general.osx_defaults:
     key: com.apple.trackpad.scaling
     type: float
-    value: 3
+    value: 2.5
   tags: [mouse, osx_defaults]
 
 - name: Show hidden files on Finder
