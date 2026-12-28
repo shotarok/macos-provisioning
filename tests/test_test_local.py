@@ -24,7 +24,7 @@ esac
 FAKE_SSH: Final[str] = """#!/bin/sh
 for argument; do last=$argument; done
 case $last in
-  -s) input=$(cat) ;;
+  -s) input=$(cat); printf '%s\n' "$input" | tail -1 >>"$CALLS.scripts" ;;
   *tar*) cat >/dev/null; input=$last ;;
   *) input=$last ;;
 esac
@@ -127,6 +127,15 @@ def test_another_commit(
     assert "Homebrew and uv" in earlier.stdout
     assert "nothing listed missing" not in current.stdout
     assert "nothing listed missing" in earlier.stdout
+
+
+def test_vm_scripts_cannot_be_eaten_by_stdin(
+    test_local: Callable[..., subprocess.CompletedProcess[str]], calls: Path
+) -> None:
+    test_local()
+
+    endings = calls.with_name(f"{calls.name}.scripts").read_text().splitlines()
+    assert set(endings) == {"main </dev/null"}
 
 
 def test_failure_deletes_the_clone(

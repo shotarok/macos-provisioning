@@ -124,16 +124,27 @@ guest() {
     "$vm_user@$ip" "$@"
 }
 
-# Run a script from stdin in the checkout inside the VM.
-in_repo() {
+# Run a script from stdin in the VM. Bash reads the whole function before running it:
+# a command that reads stdin (brew does) would otherwise swallow the lines after it.
+remote() {
   {
     echo 'set -euo pipefail'
+    echo 'main() {'
+    cat
+    echo '}'
+    echo 'main </dev/null'
+  } | guest /bin/bash -s
+}
+
+# The same, in the checkout.
+in_repo() {
+  {
     # shellcheck disable=SC2016 # expands in the VM
     echo 'eval "$(/opt/homebrew/bin/brew shellenv)"'
     echo 'cd ~/.macos-provisioning'
     echo "playbook_command='$playbook_command'"
     cat
-  } | guest /bin/bash -s
+  } | remote
 }
 
 step() {
@@ -176,8 +187,7 @@ allow_sudo() {
 
 # The README's `xcode-select --install` opens a dialog; this is the same install without one.
 command_line_tools() {
-  guest /bin/bash -s <<'GUEST'
-set -euo pipefail
+  remote <<'GUEST'
 xcode-select -p && exit 0
 touch /tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
 label=$(softwareupdate -l 2>&1 | sed -n 's/^\* Label: \(Command Line Tools.*\)$/\1/p' | sort -V | tail -1)
@@ -190,7 +200,6 @@ homebrew() {
   {
     echo "tool=$tool"
     cat <<'GUEST'
-set -euo pipefail
 cd /tmp
 curl -fsSLO https://github.com/Homebrew/brew/releases/latest/download/Homebrew.pkg
 spctl --assess -vv --type install Homebrew.pkg
@@ -203,7 +212,7 @@ sudo installer -pkg Homebrew.pkg -target /
 eval "$(/opt/homebrew/bin/brew shellenv)"
 brew install "$tool"
 GUEST
-  } | guest /bin/bash -s
+  } | remote
 }
 
 collections() {

@@ -121,7 +121,8 @@ $ tart run provisioning-base --no-graphics --no-audio --no-clipboard --no-usb-ac
 While it runs, log in from a second terminal and shut it down. Then size it.
 
 ```console
-$ ssh admin@"$(tart ip provisioning-base)" sudo shutdown -h now
+$ ssh admin@"$(tart ip provisioning-base)"
+$ sudo shutdown -h now    # inside the VM
 $ tart set provisioning-base --memory 8192 --cpu 6
 ```
 
@@ -133,6 +134,16 @@ $ ./test-local.sh          # test, then delete the VM
 $ ./test-local.sh --keep   # leave the VM running to debug
 $ tart stop provisioning-test
 $ tart delete provisioning-test
+```
+
+Measured once (Tart 2.43.0, macOS 27.3.1 guest): the base VM takes 28 GB, a run needs about 30 GB more while it
+lasts, and takes 45 minutes, of which the command line tools 10 and the playbook 28.
+
+A second base VM with the command line tools already installed saves those 10 minutes.
+Use the clean one for changes to the fresh-Mac steps.
+
+```console
+$ BASE_VM=provisioning-base-clt ./test-local.sh
 ```
 
 It asks nothing. The summary goes to the terminal and everything else to `test-local.log`.
