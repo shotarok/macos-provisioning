@@ -140,9 +140,19 @@ Measured once (Tart 2.43.0, macOS 27.3.1 guest): the base VM takes 28 GB, a run 
 lasts, and takes 45 minutes, of which the command line tools 10 and the playbook 28.
 
 A second base VM with the command line tools already installed saves those 10 minutes.
-Use the clean one for changes to the fresh-Mac steps.
+Use the clean one before merging a change to the fresh-Mac steps, and once a month.
 
 ```console
+$ tart clone provisioning-base provisioning-base-clt
+$ tart run --no-graphics --no-audio --no-clipboard --no-usb-accessories provisioning-base-clt &
+$ ssh admin@"$(tart ip provisioning-base-clt --wait 300)"
+# inside the VM
+$ touch /tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
+$ softwareupdate --list    # shows the label to install
+$ sudo softwareupdate --install "Command Line Tools for Xcode 27.3-27.3"    # the label from the list
+$ rm /tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
+$ sudo shutdown -h now
+
 $ BASE_VM=provisioning-base-clt ./test-local.sh
 ```
 
