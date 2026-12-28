@@ -1,4 +1,5 @@
-- hosts: localdev
+- name: Provision this Mac
+  hosts: localdev
   connection: local
   # Disable fact gathering for local macOS provisioning - improves performance
   # since we don't need Ansible facts for this playbook

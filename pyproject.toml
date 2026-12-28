@@ -1,0 +1,9 @@
+[project]
+name = "macos-provisioning"
+version = "0"
+requires-python = "==3.14.*"
+# community.general comes inside the ansible package, so uv.lock pins and hashes it.
+dependencies = ["ansible==15.1.0"]
+
+[dependency-groups]
+dev = ["ansible-lint==26.11.1", "yamllint==1.38.0"]

@@ -6,11 +6,9 @@ on:
   schedule:
     - cron: '0 18 1 * *' # Run at 6 pm UTC / 10 am PT on 1st every month
   workflow_dispatch:
-    inputs:
-      debug_enabled:
-        description: 'Run the build with tmate debugging enabled (https://github.com/marketplace/actions/debugging-with-tmate)'
-        required: false
-        default: "false"
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -22,6 +20,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ready-to-merge'))
 
+    permissions:
+      contents: read
+      pull-requests: write # to remove the label on failure
+
     strategy:
       matrix:
         os:
@@ -29,7 +31,9 @@ jobs:
 
     steps:
       - name: Check out the codebase
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Uninstall GitHub Actions' built-in browsers
         run: |
@@ -40,37 +44,29 @@ jobs:
         run: brew update-reset && brew update
 
       - name: Install ansible
-        run: brew install ansible
-
-      - name: Cache .ansible dir
-        uses: actions/cache@v4
-        with:
-          path: ~/.ansible
-          key: ${{ runner.os }}-${{ hashFiles('**/requirements.galaxy.yml') }}
-
-      - name: Install ansible-galaxy
         run: |
-          ansible-galaxy collection install -r requirements.galaxy.yml
+          brew install uv
+          uv sync --locked
 
       - name: Check the playbook's syntax
-        run: ansible-playbook -i hosts -vv localhost.yml --syntax-check
+        run: uv run --locked ansible-playbook -i hosts -vv localhost.yml --syntax-check
 
       - name: Execute the playbook
-        run: ansible-playbook -i hosts -vv localhost.yml
+        run: uv run --locked ansible-playbook -i hosts -vv localhost.yml
         env:
           ANSIBLE_FORCE_COLOR: '1'
 
       - name: Check if the playbook is satisfied with Idempotence
         run: |
           idempotence=$(mktemp)
-          ansible-playbook -i hosts -vv localhost.yml | tee -a ${idempotence}
+          uv run --locked ansible-playbook -i hosts -vv localhost.yml | tee -a ${idempotence}
           tail ${idempotence} | grep -q 'changed=0.*failed=0' && (echo 'Idempotence test: pass' && exit 0) || (echo 'Idempotence test: fail' && exit 1)
         env:
           ANSIBLE_FORCE_COLOR: '1'
 
       - name: Remove ready-to-merge label on failure
         if: failure()
-        uses: actions/github-script@v7
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             github.rest.issues.removeLabel({

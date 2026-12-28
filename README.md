@@ -7,37 +7,39 @@ An ansible-playbook to provision shotarok's macOS.
 
 ## How to use
 
-### Preparation
+### Fresh Mac
 
-```console
-# Install command line tools
-$ sudo xcodebuild -license
-$ xcode-select --install
+1. Install the command line tools (for `git`).
 
-# Install homebrew
-$ /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-$ brew update
+   ```console
+   $ xcode-select --install
+   ```
 
-# Install ansible
-$ brew install ansible
-```
+2. Install Homebrew: download `Homebrew.pkg` from the [latest release](https://github.com/Homebrew/brew/releases/latest) and open it. macOS checks its signature and notarization.
+3. Install [uv](https://docs.astral.sh/uv/).
 
-### Run all provisioning
+   ```console
+   $ eval "$(/opt/homebrew/bin/brew shellenv)"
+   $ brew install uv
+   ```
 
-```console
-$ git clone git@github.com:shotarok/macos-provisioning.git .macos-provisioning
-$ cd .macos-provisioning
-$ ansible-galaxy collection install -r requirements.galaxy.yml
-$ ansible-playbook -i hosts -vv localhost.yml
-```
+4. Clone and run.
+
+   ```console
+   $ git clone https://github.com/shotarok/macos-provisioning.git ~/.macos-provisioning
+   $ cd ~/.macos-provisioning
+   $ uv run --locked ansible-playbook -i hosts localhost.yml
+   ```
+
+`uv run --locked` installs the Ansible version in `uv.lock` (and its Python) and checks every download against the hashes there. Ansible is not taken from Homebrew.
 
 ### Run specific tasks
 ```console
 # Show a list of tags
-$ ansible-playbook -i hosts localhost.yml --list-tasks
+$ uv run --locked ansible-playbook -i hosts localhost.yml --list-tasks
 
 # Run the tasks with the 'cask' tag
-$ ansible-playbook -i hosts -vv localhost.yml --tags cask
+$ uv run --locked ansible-playbook -i hosts -vv localhost.yml --tags cask
 ```
 
 ## Which tool writes which file

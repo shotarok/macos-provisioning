@@ -2,28 +2,25 @@ name: Lint ansible files
 
 on: [pull_request]
 
+permissions:
+  contents: read
+
 jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
       - name: Check out the codebase
-        uses: actions/checkout@v4
-
-      - name: Set up Python 3
-        uses: actions/setup-python@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: '3.12'
+          persist-credentials: false
 
-      - name: Cache installed packages
-        uses: actions/cache@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.dev.txt') }}
-
-      - name: Install test dependencies
-        run: pip3 install -r requirements.dev.txt
+          enable-cache: false
 
       - name: Lint code
         run: |
-          yamllint .
-          ansible-lint roles
+          uv sync --locked
+          uv run --locked yamllint .
+          uv run --locked ansible-lint
