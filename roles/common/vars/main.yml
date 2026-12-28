@@ -17,8 +17,8 @@ common_homebrew_packages:
   - gh
   - ghq
   - git
-  - go
   - gmailctl
+  - go
   - helm
   - htop
   - imagemagick

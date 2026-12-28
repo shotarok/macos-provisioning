@@ -48,7 +48,24 @@ $ uv run --locked ansible-playbook -i hosts localhost.yml --check --diff
 - what you installed or changed by hand that the playbook does not list;
 - what restarting the Dock and Finder would do, because handlers do not run.
 
+### Bring hand-installed things into the playbook
+
+```console
+$ uv run --locked scripts/drift.py                  # compare the lists with this Mac
+$ uv run --locked scripts/drift.py --add ripgrep    # add to the vars file, sorted
+$ uv run --locked scripts/drift.py --ignore steam   # stop reporting it on this Mac
+```
+
+It reports what you installed yourself but did not list (not dependencies), what is listed but not installed,
+and listed names that Homebrew renamed, disabled, deprecated or no longer has. `--json` is for scripts.
+It also lists App Store apps, and apps in `/Applications` installed by hand with their cask, if Homebrew has one.
+It changes nothing on the Mac. Ignored names are kept outside this repository, in `~/.config/macos-provisioning/ignore`.
+[`docs/drift-loop.md`](docs/drift-loop.md) is a prompt for an agent that does this every week.
+
+For the macOS settings the playbook manages, `--tags osx_defaults --check` (see Dry run) marks the ones that differ.
+
 ### Run specific tasks
+
 ```console
 # Show a list of tags
 $ uv run --locked ansible-playbook -i hosts localhost.yml --list-tasks

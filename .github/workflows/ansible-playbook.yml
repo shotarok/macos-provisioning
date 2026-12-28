@@ -74,6 +74,9 @@ jobs:
           uv run --locked ansible-playbook -i hosts localhost.yml --check --diff | tee "$RUNNER_TEMP/check.log"
           grep -E '^localhost .* changed=0 +unreachable=0 +failed=0 ' "$RUNNER_TEMP/check.log"
 
+      - name: The drift command finds nothing missing or broken
+        run: uv run --locked scripts/drift.py --check
+
   # GitHub disables scheduled workflows after 60 days without repository activity.
   keepalive:
     name: Keep the schedule enabled
