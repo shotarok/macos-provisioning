@@ -4,7 +4,7 @@
 # Exit codes: 0 passed, 1 the test failed, 2 it could not run, 3 refused (quiet hours).
 set -euo pipefail
 
-usage="usage: ./test-local.sh [--keep] [--force]"
+usage="usage: ./test-local.sh [--keep] [--force] [--ref COMMIT]"
 base_vm=${BASE_VM:-provisioning-base}
 clone=provisioning-test
 # Test-only account of the throwaway VM, not a secret.
@@ -17,13 +17,20 @@ quiet_file=$HOME/.config/macos-provisioning/quiet-hours
 
 keep=""
 force=""
-for argument in "$@"; do
-  case $argument in
+ref=""
+while (($#)); do
+  case $1 in
     --keep) keep=1 ;;
     --force) force=1 ;;
+    --ref)
+      (($# > 1)) || { echo "$usage" >&2 && exit 2; }
+      ref=$2
+      shift
+      ;;
     -h | --help) echo "$usage" && exit 0 ;;
     *) echo "$usage" >&2 && exit 2 ;;
   esac
+  shift
 done
 
 cannot_run() {
@@ -52,6 +59,25 @@ fi
 if [[ -z $force && -n $window ]] && in_quiet_hours "$window"; then
   echo "refused: inside the quiet hours $window (--force overrides)" >&2
   exit 3
+fi
+
+# Without --ref: the checkout, including uncommitted edits to tracked files.
+if [[ -z $ref ]]; then
+  ref=$(git -C "$repo" stash create)
+fi
+commit=$(git -C "$repo" rev-parse --verify "${ref:-HEAD}^{commit}") || cannot_run "no such commit: $ref"
+
+has() {
+  git -C "$repo" cat-file -e "$commit:$1" 2>/dev/null
+}
+
+# Commits from before uv.lock document an Ansible from Homebrew instead.
+if has uv.lock; then
+  tool=uv
+  playbook_command="uv run --locked ansible-playbook"
+else
+  tool=ansible
+  playbook_command=ansible-playbook
 fi
 
 command -v tart >/dev/null || cannot_run "tart is not installed"
@@ -105,6 +131,7 @@ in_repo() {
     # shellcheck disable=SC2016 # expands in the VM
     echo 'eval "$(/opt/homebrew/bin/brew shellenv)"'
     echo 'cd ~/.macos-provisioning'
+    echo "playbook_command='$playbook_command'"
     cat
   } | guest /bin/bash -s
 }
@@ -135,11 +162,9 @@ boot() {
   return 1
 }
 
-# Tracked files only, including uncommitted edits, so nothing git-ignored enters the VM.
+# Only what git tracks, so nothing git-ignored enters the VM.
 copy_repo() {
-  local ref
-  ref=$(git -C "$repo" stash create)
-  git -C "$repo" archive --format=tar "${ref:-HEAD}" |
+  git -C "$repo" archive --format=tar "$commit" |
     guest 'mkdir -p ~/.macos-provisioning && tar -xf - -C ~/.macos-provisioning'
 }
 
@@ -162,7 +187,9 @@ GUEST
 }
 
 homebrew() {
-  guest /bin/bash -s <<'GUEST'
+  {
+    echo "tool=$tool"
+    cat <<'GUEST'
 set -euo pipefail
 cd /tmp
 curl -fsSLO https://github.com/Homebrew/brew/releases/latest/download/Homebrew.pkg
@@ -174,25 +201,32 @@ if [ "$(stat -f %Su /dev/console)" != "$USER" ]; then
 fi
 sudo installer -pkg Homebrew.pkg -target /
 eval "$(/opt/homebrew/bin/brew shellenv)"
-brew install uv
+brew install "$tool"
+GUEST
+  } | guest /bin/bash -s
+}
+
+collections() {
+  in_repo <<'GUEST'
+ansible-galaxy collection install -r requirements.galaxy.yml
 GUEST
 }
 
 dry_run() {
   in_repo <<'GUEST'
-uv run --locked ansible-playbook -i hosts localhost.yml --check --diff
+$playbook_command -i hosts localhost.yml --check --diff
 GUEST
 }
 
 playbook() {
   in_repo <<'GUEST'
-uv run --locked ansible-playbook -i hosts localhost.yml
+$playbook_command -i hosts localhost.yml
 GUEST
 }
 
 second_run() {
   in_repo <<'GUEST'
-uv run --locked ansible-playbook -i hosts localhost.yml | tee /tmp/second.log
+$playbook_command -i hosts localhost.yml | tee /tmp/second.log
 grep -E '^localhost .* changed=0 +unreachable=0 +failed=0 ' /tmp/second.log
 GUEST
 }
@@ -205,15 +239,23 @@ GUEST
 
 : >"$log"
 started=$SECONDS
+subject=$(git -C "$repo" log -1 --format=%s "$commit")
+printf 'testing %s %s\n' "${commit:0:7}" "$subject" | tee -a "$log"
 cloned=1
 step "clone" tart clone "$base_vm" "$clone"
 step "boot until SSH" boot
 step "copy the repository" copy_repo
 step "allow sudo" allow_sudo
 step "command line tools" command_line_tools
-step "Homebrew and uv" homebrew
-step "dry run" dry_run
+step "Homebrew and $tool" homebrew
+if has requirements.galaxy.yml; then
+  step "collections" collections
+else
+  step "dry run" dry_run
+fi
 step "playbook" playbook
 step "second run, changed=0" second_run
-step "nothing listed missing" drift_check
-printf 'PASS in %sm. Log: %s\n' $(((SECONDS - started) / 60)) "$log"
+if has scripts/drift.py; then
+  step "nothing listed missing" drift_check
+fi
+printf 'PASS %s in %sm. Log: %s\n' "${commit:0:7}" $(((SECONDS - started) / 60)) "$log"

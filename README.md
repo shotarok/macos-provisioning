@@ -107,15 +107,26 @@ The monthly run re-enables its own workflow so that GitHub does not switch it of
 fresh-Mac steps above, runs the playbook twice (the second run must change nothing) and deletes the VM.
 
 Build the base VM once, from Apple's own restore image (no third-party image). This needs a macOS 27 host.
+Tart comes from a third-party Homebrew tap, which Homebrew asks you to trust.
 
 ```console
+$ brew tap openai/tools
+$ brew trust --formula openai/tools/tart openai/tools/softnet
 $ brew install openai/tools/tart
-$ tart create provisioning-base --from-ipsw latest
-$ tart run provisioning-base --provisioning-opts fullName=Test,username=admin,password=admin,logsInAutomatically=true,enablesRemoteLogin=true
+$ tart create --from-ipsw latest --disk-size 90 provisioning-base
+$ tart run provisioning-base --no-graphics --no-audio --no-clipboard --no-usb-accessories \
+    --provisioning-opts "fullName=Provisioning Test,username=admin,password=admin,logsInAutomatically=true,enablesRemoteLogin=true"
+```
+
+While it runs, log in from a second terminal and shut it down. Then size it.
+
+```console
+$ ssh admin@"$(tart ip provisioning-base)" sudo shutdown -h now
+$ tart set provisioning-base --memory 8192 --cpu 6
 ```
 
 `admin` / `admin` is a test-only account. Never put keys, tokens or a password manager in this VM.
-Shut the VM down once it has reached the desktop.
+The restore image is a 25.7 GB download; `tart prune` removes the cached copy afterwards.
 
 ```console
 $ ./test-local.sh          # test, then delete the VM

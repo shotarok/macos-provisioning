@@ -38,7 +38,9 @@ esac
 @pytest.fixture
 def checkout(tmp_path: Path) -> Path:
     path = tmp_path / "repo"
-    path.mkdir()
+    (path / "scripts").mkdir(parents=True)
+    (path / "scripts" / "drift.py").touch()
+    (path / "uv.lock").touch()
     shutil.copy2(REPO / "test-local.sh", path)
     for command in (
         ["init", "--quiet"],
@@ -110,6 +112,21 @@ def test_pass_deletes_the_clone(
         0,
         ["clone", "run", "stop", "delete"],
     )
+
+
+def test_another_commit(
+    test_local: Callable[..., subprocess.CompletedProcess[str]], checkout: Path
+) -> None:
+    git = ["git", "-C", str(checkout), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "rm", "-q", "uv.lock", "scripts/drift.py"], check=True)
+    subprocess.run([*git, "commit", "-qm", "before uv"], check=True)
+
+    current, earlier = test_local(), test_local("--ref", "HEAD~1")
+
+    assert "Homebrew and ansible" in current.stdout
+    assert "Homebrew and uv" in earlier.stdout
+    assert "nothing listed missing" not in current.stdout
+    assert "nothing listed missing" in earlier.stdout
 
 
 def test_failure_deletes_the_clone(
