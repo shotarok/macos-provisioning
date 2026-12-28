@@ -52,16 +52,15 @@ common_homebrew_cask_packages:
   - 1password
   - 1password-cli
   - alfred
-  - arc
   - calibre
   - chatgpt
   - claude
-  - cursor
   - discord
   - docker-desktop
   - gcloud-cli
   - ghostty
   - google-chrome
+  - grok-build-app  # Cursor's cask, renamed
   - karabiner-elements
   - licecap
   - notion
