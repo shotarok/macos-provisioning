@@ -2,6 +2,8 @@
   community.general.homebrew_cask:
     name: "{{ item }}"
     state: present
+    # An app already installed by hand is left as it is.
+    accept_external_apps: true
   environment:
     SUDO_ASKPASS: "{{ playbook_dir }}/bin/askpass"
   loop: "{{ common_homebrew_cask_packages }}"

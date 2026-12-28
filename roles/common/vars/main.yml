@@ -66,10 +66,10 @@ common_homebrew_cask_packages:
   - notion
   - raycast
   - rectangle
+  - rex-app
   - slack
   - spotify
   - stats
   - visual-studio-code
-  - warp
   - xbar
   - zoom
