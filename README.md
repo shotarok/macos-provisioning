@@ -107,6 +107,7 @@ fresh-Mac steps above, runs the playbook twice (the second run must change nothi
 Build the base VM once, from Apple's own restore image (no third-party image). This needs a macOS 27 host.
 
 ```console
+$ brew install openai/tools/tart
 $ tart create provisioning-base --from-ipsw latest
 $ tart run provisioning-base --provisioning-opts fullName=Test,username=admin,password=admin,logsInAutomatically=true,enablesRemoteLogin=true
 ```
