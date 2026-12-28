@@ -63,6 +63,8 @@ It only reads Homebrew. Ignored names are kept outside this repository, in `~/.c
 
 For the macOS settings the playbook manages, `--tags osx_defaults --check` (see Dry run) marks the ones that differ.
 
+### Run specific tasks
+
 ```console
 # Show a list of tags
 $ uv run --locked ansible-playbook -i hosts localhost.yml --list-tasks
