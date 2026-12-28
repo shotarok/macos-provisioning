@@ -24,7 +24,7 @@ jobs:
           uv sync --locked
           uv run --locked yamllint .
           uv run --locked ansible-lint
-          shellcheck bin/askpass
+          shellcheck bin/askpass test-local.sh
           uv run --locked ruff check .
           uv run --locked ruff format --check .
           uv run --locked isort --check .

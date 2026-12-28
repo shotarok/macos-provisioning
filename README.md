@@ -1,31 +1,37 @@
-![lint](https://github.com/shotarok/macos-provisioning/actions/workflows/lint.yml/badge.svg)
-![ansible-playgook](https://github.com/shotarok/macos-provisioning/actions/workflows/ansible-playbook.yml/badge.svg)
+[![lint](https://github.com/shotarok/macos-provisioning/actions/workflows/lint.yml/badge.svg)](https://github.com/shotarok/macos-provisioning/actions/workflows/lint.yml)
+[![macOS](https://github.com/shotarok/macos-provisioning/actions/workflows/ansible-playbook.yml/badge.svg)](https://github.com/shotarok/macos-provisioning/actions/workflows/ansible-playbook.yml)
 
-# Ansible Playbook to provision macOS
+# Ansible playbook to provision macOS
 
-An ansible-playbook to provision shotarok's macOS.
+Sets up shotarok's Macs (Apple silicon, macOS 27):
 
-## How to use
+- Homebrew formulae and casks: [`roles/common/vars/main.yml`](roles/common/vars/main.yml)
+- macOS settings (hot corners, Dock, keyboard, pointer, Finder): [`osx-defaults.yml`](roles/common/tasks/osx-defaults.yml)
+- global git settings and gitignore, `~/.tmux.conf`
 
-### Fresh Mac
+zsh is not set up here. It comes from my dotfiles repository.
 
-1. Install the command line tools (for `git`).
+## Fresh Mac
+
+1. Install the command line tools, and finish the dialog.
 
    ```console
    $ xcode-select --install
    ```
 
-2. Install Homebrew: download `Homebrew.pkg` from the [latest release](https://github.com/Homebrew/brew/releases/latest) and open it. macOS checks its signature and notarization.
-3. Install [uv](https://docs.astral.sh/uv/).
+2. Install Homebrew from its signed and notarized package. `spctl` must say `accepted`.
 
    ```console
+   $ curl -fsSLO https://github.com/Homebrew/brew/releases/latest/download/Homebrew.pkg
+   $ spctl --assess -vv --type install Homebrew.pkg
+   $ sudo installer -pkg Homebrew.pkg -target /
    $ eval "$(/opt/homebrew/bin/brew shellenv)"
-   $ brew install uv
    ```
 
-4. Clone and run.
+3. Install [uv](https://docs.astral.sh/uv/), clone and run.
 
    ```console
+   $ brew install uv
    $ git clone https://github.com/shotarok/macos-provisioning.git ~/.macos-provisioning
    $ cd ~/.macos-provisioning
    $ uv run --locked ansible-playbook -i hosts localhost.yml
@@ -33,7 +39,12 @@ An ansible-playbook to provision shotarok's macOS.
 
 Some casks need your password: a dialog asks for it.
 
-`uv run --locked` installs the Ansible version in `uv.lock` (and its Python) and checks every download against the hashes there. Ansible is not taken from Homebrew.
+`uv run --locked` installs the Ansible version in `uv.lock` (and its Python) and checks every download against
+the hashes there. Ansible is not taken from Homebrew.
+
+## Everyday use
+
+Run these in the checkout.
 
 ### Dry run
 
@@ -48,30 +59,88 @@ $ uv run --locked ansible-playbook -i hosts localhost.yml --check --diff
 - what you installed or changed by hand that the playbook does not list;
 - what restarting the Dock and Finder would do, because handlers do not run.
 
+### Run a part
+
+Tags: `brew`, `cask`, `gitconfig`, `dotfiles`, `osx_defaults`, `dock`, `keyrepeat`, `mouse`, `finder`.
+
+```console
+$ uv run --locked ansible-playbook -i hosts localhost.yml --list-tasks
+$ uv run --locked ansible-playbook -i hosts localhost.yml --tags cask
+$ uv run --locked ansible-playbook -i hosts localhost.yml --tags osx_defaults --check
+```
+
+The last one marks the managed macOS settings that differ on this Mac.
+
 ### Bring hand-installed things into the playbook
 
 ```console
-$ uv run --locked scripts/drift.py                  # compare the lists with this Mac
-$ uv run --locked scripts/drift.py --add ripgrep    # add to the vars file, sorted
-$ uv run --locked scripts/drift.py --ignore steam   # stop reporting it on this Mac
+$ uv run --locked scripts/drift.py                   # compare the lists with this Mac
+$ uv run --locked scripts/drift.py --json            # the same, for scripts
+$ uv run --locked scripts/drift.py --add ripgrep     # add to the vars file, sorted
+$ uv run --locked scripts/drift.py --ignore ripgrep  # or stop reporting it on this Mac
 ```
 
-It reports what you installed yourself but did not list (not dependencies), what is listed but not installed,
-and listed names that Homebrew renamed, disabled, deprecated or no longer has. `--json` is for scripts.
-It only reads Homebrew. Ignored names are kept outside this repository, in `~/.config/macos-provisioning/ignore`.
+It reports:
+
+- what you installed yourself but did not list (dependencies are left out);
+- what is listed but not installed;
+- listed names that Homebrew renamed, disabled, deprecated or no longer has.
+
+It only reads Homebrew. Ignored names stay outside this repository, in `~/.config/macos-provisioning/ignore`.
 [`docs/drift-loop.md`](docs/drift-loop.md) is a prompt for an agent that does this every week.
 
-For the macOS settings the playbook manages, `--tags osx_defaults --check` (see Dry run) marks the ones that differ.
+## Testing
 
-### Run specific tasks
+### CI
+
+The macOS workflow runs on every pull request, monthly, and on demand, on `macos-latest` and on macOS 27.
+It removes the listed packages the runner already has, then does a dry run, a run, a second run that must change
+nothing, a dry run that must report no drift, and `drift.py --check`.
+
+The monthly run re-enables its own workflow so that GitHub does not switch it off after 60 quiet days.
+
+### Local test in a throwaway VM
+
+`test-local.sh` clones a clean macOS VM with [Tart](https://tart.run/), copies the checkout into it, follows the
+fresh-Mac steps above, runs the playbook twice (the second run must change nothing) and deletes the VM.
+
+Build the base VM once, from Apple's own restore image (no third-party image). This needs a macOS 27 host.
 
 ```console
-# Show a list of tags
-$ uv run --locked ansible-playbook -i hosts localhost.yml --list-tasks
-
-# Run the tasks with the 'cask' tag
-$ uv run --locked ansible-playbook -i hosts -vv localhost.yml --tags cask
+$ tart create provisioning-base --from-ipsw latest
+$ tart run provisioning-base --provisioning-opts fullName=Test,username=admin,password=admin,logsInAutomatically=true,enablesRemoteLogin=true
 ```
+
+`admin` / `admin` is a test-only account. Never put keys, tokens or a password manager in this VM.
+Shut the VM down once it has reached the desktop.
+
+```console
+$ ./test-local.sh          # test, then delete the VM
+$ ./test-local.sh --keep   # leave the VM running to debug
+$ tart stop provisioning-test
+$ tart delete provisioning-test
+```
+
+It asks nothing. The summary goes to the terminal and everything else to `test-local.log`.
+Uncommitted edits are tested; files git does not track are not copied.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | passed |
+| 1 | a step failed |
+| 2 | could not run (no base VM, a VM is already running, leftover clone) |
+| 3 | refused: quiet hours |
+
+To keep it off a busy time of day, write a window such as `12:00-13:00` to
+`~/.config/macos-provisioning/quiet-hours`. `--force` overrides it.
+
+### What no test covers
+
+- The password dialog: in CI and in the VM, `sudo` asks for nothing.
+- The command line tools dialog. The VM test installs them with `softwareupdate`.
+- App Store apps, signing in to apps, and anything that needs an account.
+- macOS permission prompts (Accessibility and so on) for apps such as Karabiner-Elements or Rectangle.
+- Whether a setting has the visible effect you expect, for example a hot corner.
 
 ## Which tool writes which file
 
@@ -79,17 +148,13 @@ No file is written by both. This playbook never deletes what is already on a Mac
 
 | File | Written by |
 | --- | --- |
-| zsh files (`~/.zshrc`, `~/.zprofile`), oh-my-zsh | my dotfiles repo ([chezmoi](https://www.chezmoi.io/)) |
+| zsh files (`~/.zshrc`, `~/.zprofile`), oh-my-zsh | my dotfiles repository ([chezmoi](https://www.chezmoi.io/)) |
 | `~/.tmux.conf`, `~/.gitexcludesfile` | this playbook |
 | `~/.gitconfig` (only the keys in `roles/gitconfig`) | this playbook |
 
-## CI
+## Versions
 
-The macOS workflow runs on every pull request, monthly, and on demand, on `macos-latest` and on macOS 27.
-It removes the listed packages the runner already has, then does a dry run, a run, a second run that must change nothing, and a dry run that must report no drift.
-It does not test installing the command line tools or Homebrew, or the password dialog.
-
-The monthly run re-enables its own workflow so that GitHub does not switch it off after 60 quiet days.
+Python packages are pinned in `uv.lock` and GitHub Actions by commit SHA. Dependabot proposes updates monthly.
 
 ## References
 

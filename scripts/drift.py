@@ -268,6 +268,11 @@ def format_report(report: Report) -> str:
     return "\n".join(lines)
 
 
+def problems(report: Report) -> list[Finding]:
+    """What a finished playbook run must not leave behind."""
+    return [*report.missing, *(f for f in report.stale if f.status != "deprecated")]
+
+
 def pick(*, value: str, findings: list[Finding]) -> Finding:
     """Resolve `name` or `kind:name` to exactly one finding."""
     kind, separator, name = value.partition(":")
@@ -309,6 +314,11 @@ def main(argv: Sequence[str], *, brew: Brew) -> int:
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--json", action="store_true", help="print the report as JSON")
     action.add_argument(
+        "--check",
+        action="store_true",
+        help="print the report; fail if a listed package is missing or broken",
+    )
+    action.add_argument(
         "--add", nargs="+", metavar="NAME", help="add unlisted names to the vars file"
     )
     action.add_argument(
@@ -333,6 +343,7 @@ def main(argv: Sequence[str], *, brew: Brew) -> int:
             print(json.dumps(asdict(report), indent=2))
         else:
             print(format_report(report))
+            return 1 if args.check and problems(report) else 0
     except ValueError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

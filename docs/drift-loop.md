@@ -34,4 +34,6 @@ The owner decides. They read on a phone, so be short.
    - "no" or "only this Mac": `uv run --locked scripts/drift.py --ignore NAME` (a file outside the repository).
    - "yes": `uv run --locked scripts/drift.py --add NAME` in your worktree. Make renames and removals by hand, and keep the lists sorted.
    - "later" or no answer: change nothing.
-8. If something changed, open one draft pull request and report its link once CI has finished. CI is the proof; do not test by installing.
+8. If something changed, run `./test-local.sh` in the worktree. It installs inside a throwaway VM, not on this Mac.
+   Exit 1: fix the change or report it. Exit 2 or 3: skip it and say so.
+9. Open one draft pull request and report its link once CI has finished.

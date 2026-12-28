@@ -212,3 +212,17 @@ def test_repo_lists_are_sorted() -> None:
     lists = drift.read_lists(drift.VARS_FILE.read_text())
 
     assert lists == {kind: sorted(names) for kind, names in lists.items()}
+
+
+def test_check_fails_on_a_missing_package(run: Callable[..., int]) -> None:
+    assert run("--check") == 1
+
+
+def test_check_passes_when_all_is_installed(
+    run: Callable[..., int], vars_file: Path
+) -> None:
+    vars_file.write_text(
+        "common_homebrew_packages:\n  - jq\ncommon_homebrew_cask_packages:\n  - zoom\n"
+    )
+
+    assert run("--check") == 0
