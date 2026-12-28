@@ -2,5 +2,7 @@
   community.general.homebrew_cask:
     name: "{{ item }}"
     state: present
+  environment:
+    SUDO_ASKPASS: "{{ playbook_dir }}/bin/askpass"
   loop: "{{ common_homebrew_cask_packages }}"
   tags: cask

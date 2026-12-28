@@ -24,3 +24,4 @@ jobs:
           uv sync --locked
           uv run --locked yamllint .
           uv run --locked ansible-lint
+          shellcheck bin/askpass

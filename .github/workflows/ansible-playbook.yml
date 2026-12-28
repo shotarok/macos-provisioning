@@ -2,7 +2,6 @@ name: Run ansible-playbook on macOS
 
 on:
   pull_request:
-    types: [labeled, synchronize]
   schedule:
     - cron: '0 18 1 * *' # Run at 6 pm UTC / 10 am PT on 1st every month
   workflow_dispatch:
@@ -18,16 +17,14 @@ jobs:
   integration:
     name: Integration Test
     runs-on: ${{ matrix.os }}
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ready-to-merge'))
-
-    permissions:
-      contents: read
-      pull-requests: write # to remove the label on failure
+    timeout-minutes: 60
 
     strategy:
+      fail-fast: false
       matrix:
         os:
           - macos-latest
+          - xcode-27 # macOS 27, until macos-latest moves to it
 
     steps:
       - name: Check out the codebase
@@ -35,44 +32,57 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Uninstall GitHub Actions' built-in browsers
-        run: |
-          sudo rm -rf /Applications/Firefox.app
-          sudo rm -rf /Applications/Google\ Chrome.app
-
-      - name: Update homebrew
-        run: brew update-reset && brew update
-
       - name: Install ansible
         run: |
+          brew update-reset
+          brew update
           brew install uv
           uv sync --locked
 
+      - name: Uninstall what the runner already has, so the playbook installs it
+        shell: bash
+        run: |
+          listed() {
+            uv run --locked python -c 'import sys, yaml; print(*yaml.safe_load(open("roles/common/vars/main.yml"))[sys.argv[1]], sep="\n")' "$1" | sort
+          }
+          sudo rm -rf /Applications/Firefox.app "/Applications/Google Chrome.app"
+          comm -12 <(listed common_homebrew_packages) <(brew list --formula -1 | sort) | { grep -vx uv || true; } |
+            xargs brew uninstall --formula --ignore-dependencies
+          comm -12 <(listed common_homebrew_cask_packages) <(brew list --cask -1 | sort) |
+            xargs brew uninstall --cask --force
+
       - name: Check the playbook's syntax
-        run: uv run --locked ansible-playbook -i hosts -vv localhost.yml --syntax-check
+        run: uv run --locked ansible-playbook -i hosts localhost.yml --syntax-check
+
+      - name: Dry run on the fresh Mac
+        run: uv run --locked ansible-playbook -i hosts localhost.yml --check --diff
 
       - name: Execute the playbook
         run: uv run --locked ansible-playbook -i hosts -vv localhost.yml
         env:
           ANSIBLE_FORCE_COLOR: '1'
 
-      - name: Check if the playbook is satisfied with Idempotence
+      - name: A second run changes nothing
+        shell: bash
         run: |
-          idempotence=$(mktemp)
-          uv run --locked ansible-playbook -i hosts -vv localhost.yml | tee -a ${idempotence}
-          tail ${idempotence} | grep -q 'changed=0.*failed=0' && (echo 'Idempotence test: pass' && exit 0) || (echo 'Idempotence test: fail' && exit 1)
+          uv run --locked ansible-playbook -i hosts localhost.yml | tee "$RUNNER_TEMP/second.log"
+          grep -E '^localhost .* changed=0 +unreachable=0 +failed=0 ' "$RUNNER_TEMP/second.log"
+
+      - name: A dry run reports no drift
+        shell: bash
+        run: |
+          uv run --locked ansible-playbook -i hosts localhost.yml --check --diff | tee "$RUNNER_TEMP/check.log"
+          grep -E '^localhost .* changed=0 +unreachable=0 +failed=0 ' "$RUNNER_TEMP/check.log"
+
+  # GitHub disables scheduled workflows after 60 days without repository activity.
+  keepalive:
+    name: Keep the schedule enabled
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Enable this workflow again
+        run: gh api --method PUT "repos/$GITHUB_REPOSITORY/actions/workflows/ansible-playbook.yml/enable"
         env:
-          ANSIBLE_FORCE_COLOR: '1'
-
-      - name: Remove ready-to-merge label on failure
-        if: failure()
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            github.rest.issues.removeLabel({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: context.issue.number,
-              name: 'ready-to-merge'
-            })
-
+          GH_TOKEN: ${{ github.token }}

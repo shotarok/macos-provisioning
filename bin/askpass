@@ -1,0 +1,5 @@
+#!/bin/sh
+# Ansible gives Homebrew no terminal, so sudo asks through this dialog.
+exec osascript \
+  -e 'display dialog "Homebrew needs your password to install a package." default answer "" with hidden answer with title "macos-provisioning"' \
+  -e 'text returned of result'
