@@ -1,4 +1,5 @@
 import json
+import plistlib
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -28,7 +29,8 @@ def cask(token: str, **extra: object) -> dict:
 
 
 class FakeBrew:
-    def __init__(self) -> None:
+    def __init__(self, caskroom: Path) -> None:
+        self.caskroom = caskroom
         self.formulae = [
             formula("the_silver_searcher", aliases=["ag"]),
             formula("git"),
@@ -44,6 +46,8 @@ class FakeBrew:
         self.leaves = ["the_silver_searcher", "jq"]
 
     def __call__(self, *args: str) -> str:
+        if args[0] == "--caskroom":
+            return f"{self.caskroom}\n"
         if args[0] == "leaves":
             return "\n".join(self.leaves)
         everything = {"--formula": self.formulae, "--cask": self.casks}
@@ -79,8 +83,8 @@ class FakeBrew:
 
 
 @pytest.fixture
-def brew() -> FakeBrew:
-    return FakeBrew()
+def brew(tmp_path: Path) -> FakeBrew:
+    return FakeBrew(tmp_path / "Caskroom")
 
 
 @pytest.fixture
@@ -96,10 +100,59 @@ def ignore_file(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def run(brew: FakeBrew, vars_file: Path, ignore_file: Path) -> Callable[..., int]:
+def apps_dir(tmp_path: Path) -> Path:
+    path = tmp_path / "Applications"
+    path.mkdir()
+    return path
+
+
+@pytest.fixture
+def install_app(apps_dir: Path) -> Callable[..., None]:
+    def _install(name: str, bundle_id: str, *, app_store: bool = False) -> None:
+        contents = apps_dir / name / "Contents"
+        (contents / "_MASReceipt").mkdir(parents=True)
+        (contents / "Info.plist").write_bytes(
+            plistlib.dumps({"CFBundleIdentifier": bundle_id})
+        )
+        if app_store:
+            (contents / "_MASReceipt" / "receipt").touch()
+
+    return _install
+
+
+@pytest.fixture
+def catalog() -> list[dict]:
+    def app_cask(token: str, app: str) -> dict:
+        artifact = {"app": [app], "target": f"/Applications/{app}"}
+        return {"token": token, "artifacts": [artifact]}
+
+    pkg_uninstall = [{"delete": "/Applications/Pkg.app"}]
+    return [
+        app_cask("slack", "Slack.app"),
+        app_cask("rex-app", "Rex.app"),
+        app_cask("rex-app@beta", "Rex.app"),
+        {"token": "pkg-app", "artifacts": [{"uninstall": pkg_uninstall}]},
+    ]
+
+
+@pytest.fixture
+def run(
+    brew: FakeBrew,
+    catalog: list[dict],
+    vars_file: Path,
+    ignore_file: Path,
+    apps_dir: Path,
+) -> Callable[..., int]:
     def _run(*argv: str) -> int:
         files = ["--vars-file", str(vars_file), "--ignore-file", str(ignore_file)]
-        return drift.main([*argv, *files], brew=brew)
+        options = [*files, "--apps-dir", str(apps_dir)]
+        receipts = {"Viewer.app": "com.example.pkg.viewer"}
+        return drift.main(
+            [*argv, *options],
+            brew=brew,
+            casks=lambda: catalog,
+            receipt=lambda path: receipts.get(path.name),
+        )
 
     return _run
 
@@ -131,8 +184,90 @@ def test_report(report: Callable[[], dict]) -> None:
             "formula:vanished",
         ],
         "stale": ["cask:cursor", "cask:slack", "formula:vanished"],
+        "apps": [],
+        "app_store": [],
         "ignored": 0,
     }
+
+
+@pytest.fixture
+def mac_with_apps(brew: FakeBrew, install_app: Callable[..., None]) -> None:
+    brew.casks[1]["artifacts"] = [
+        {"app": ["Zoom.app"]},
+        {
+            "uninstall": [
+                {"quit": "us.zoom.helper", "pkgutil": r"com\.example\.pkg\..*"}
+            ]
+        },
+    ]
+    # An app an installed cask no longer names, and one its pkg installed.
+    version = brew.caskroom / "zoom" / "1.0"
+    version.mkdir(parents=True)
+    (version / "Renamed Since.app").symlink_to("/nowhere")
+    install_app("Renamed Since.app", "com.example.renamed")
+    install_app("Viewer.app", "com.example.viewer")
+    install_app(".Hidden.app", "com.example.hidden")
+    (brew.caskroom.parent / "Applications" / "Phone.app" / "Wrapper").mkdir(
+        parents=True
+    )
+    install_app("Zoom.app", "us.zoom")
+    install_app("Zoom Helper.app", "us.zoom.helper")
+    install_app("Safari.app", "com.apple.Safari")
+    install_app("Store.app", "com.example.store", app_store=True)
+    install_app("Rex.app", "com.example.rex")
+    install_app("Slack.app", "com.example.slack")
+    install_app("Pkg.app", "com.example.pkg")
+    install_app("Homemade.app", "com.example.homemade")
+
+
+@pytest.mark.usefixtures("mac_with_apps")
+def test_apps_not_from_homebrew(
+    run: Callable[..., int], capsys: pytest.CaptureFixture[str]
+) -> None:
+    run()
+
+    out = capsys.readouterr().out
+    assert out[out.index("Apps not from") :] == (
+        "Apps not from Homebrew, the App Store or Apple (4)\n"
+        "  Pkg.app: cask pkg-app\n"
+        "  Rex.app: cask rex-app\n"
+        "  Slack.app: cask slack (listed)\n"
+        "  no cask: Homemade.app\n"
+        "App Store apps (2)\n"
+        "  Phone.app, Store.app\n"
+    )
+    assert "  cask slack: Slack.app is there, not from Homebrew\n" in out
+
+
+@pytest.mark.usefixtures("mac_with_apps")
+def test_add_the_cask_of_an_app(run: Callable[..., int], vars_file: Path) -> None:
+    run("--add", "rex-app")
+
+    assert "  - rex-app\n" in vars_file.read_text()
+
+
+def test_unreadable_app_plist_is_still_listed(
+    run: Callable[..., int],
+    report: Callable[[], dict],
+    install_app: Callable[..., None],
+    apps_dir: Path,
+) -> None:
+    install_app("Odd.app", "unused")
+    (apps_dir / "Odd.app" / "Contents" / "Info.plist").write_text("{ old = style; }")
+
+    assert report()["apps"] == ["app:Odd.app"]
+
+
+@pytest.mark.usefixtures("mac_with_apps")
+def test_ignore_an_app(
+    run: Callable[..., int],
+    report: Callable[[], dict],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    run("--ignore", "app:Homemade.app")
+    capsys.readouterr()
+
+    assert "app:Homemade.app" not in report()["apps"]
 
 
 def test_add_keeps_lists_sorted(run: Callable[..., int], vars_file: Path) -> None:
@@ -185,7 +320,14 @@ def test_brew_failure_is_not_read_as_gone(
         return brew(*args)
 
     with pytest.raises(subprocess.CalledProcessError):
-        drift.compare(brew=offline, vars_file=vars_file, ignore_file=Path("/none"))
+        drift.compare(
+            brew=offline,
+            casks=list,
+            receipt=lambda _: None,
+            vars_file=vars_file,
+            ignore_file=Path("/none"),
+            apps_dir=None,
+        )
 
 
 def test_text_report_is_short(

@@ -4,15 +4,19 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import os
+import plistlib
 import re
 import subprocess
 import sys
+import urllib.request
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Final
+from xml.parsers.expat import ExpatError
 
 LIST_KEYS: Final[dict[str, str]] = {
     "formula": "common_homebrew_packages",
@@ -24,8 +28,13 @@ ITEM: Final[re.Pattern[str]] = re.compile(r"  - ([\w@.+/-]+)\s*(?:#.*)?")
 REPO: Final[Path] = Path(__file__).resolve().parent.parent
 VARS_FILE: Final[Path] = REPO / "roles/common/vars/main.yml"
 IGNORE_FILE: Final[Path] = Path.home() / ".config/macos-provisioning/ignore"
+APPS_DIR: Final[Path] = Path("/Applications")
+# The list Homebrew itself installs from; `brew info` cannot dump every cask.
+CASK_API: Final[str] = "https://formulae.brew.sh/api/cask.json"
 
 Brew = Callable[..., str]
+Casks = Callable[[], list[dict]]
+Receipt = Callable[[Path], str | None]
 
 
 @dataclass(frozen=True)
@@ -55,7 +64,26 @@ class Report:
     unlisted: list[Finding]
     missing: list[Finding]
     stale: list[Finding]
+    apps: list[Finding]
+    app_store: list[Finding]
     ignored: int
+
+
+@dataclass(frozen=True)
+class App:
+    path: Path
+    name: str
+    bundle_id: str
+    from_app_store: bool
+
+
+@dataclass(frozen=True)
+class Claim:
+    """The apps a cask says it installs or removes."""
+
+    files: frozenset[str]
+    bundle_ids: frozenset[str]
+    package_ids: frozenset[str]
 
 
 def run_brew(*args: str) -> str:
@@ -63,6 +91,138 @@ def run_brew(*args: str) -> str:
     return subprocess.run(
         ["brew", *args], capture_output=True, text=True, check=True, env=env
     ).stdout
+
+
+def fetch_casks() -> list[dict]:
+    request = urllib.request.Request(CASK_API, headers={"Accept-Encoding": "gzip"})
+    with urllib.request.urlopen(request, timeout=120) as response:
+        body = response.read()
+        if response.headers.get("Content-Encoding") == "gzip":
+            body = gzip.decompress(body)
+    return json.loads(body)
+
+
+def run_pkgutil(path: Path) -> str | None:
+    """Name the installer package that put `path` there, if one did."""
+    output = subprocess.run(
+        ["pkgutil", "--file-info", str(path)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    found = re.search(r"^pkgid: (.+)$", output, re.MULTILINE)
+    return found[1] if found else None
+
+
+def as_list(value: str | list[str] | None) -> list[str]:
+    if value is None:
+        return []
+    return [value] if isinstance(value, str) else value
+
+
+def claim_of(cask: dict) -> Claim:
+    files: set[str] = set()
+    bundle_ids: set[str] = set()
+    package_ids: set[str] = set()
+    for artifact in cask.get("artifacts") or []:
+        if "app" in artifact:
+            source, *options = artifact["app"]
+            targets = [o["target"] for o in options if "target" in o]
+            files.add(Path(artifact.get("target") or [*targets, source][0]).name)
+        for stanza in artifact.get("uninstall", []):
+            bundle_ids |= set(as_list(stanza.get("quit")))
+            package_ids |= set(as_list(stanza.get("pkgutil")))
+            files |= {
+                Path(path).name
+                for path in as_list(stanza.get("delete"))
+                if path.startswith("/Applications/") and path.endswith(".app")
+            }
+    return Claim(frozenset(files), frozenset(bundle_ids), frozenset(package_ids))
+
+
+def bundle_id_of(info: Path) -> str:
+    try:
+        with info.open("rb") as file:
+            return plistlib.load(file).get("CFBundleIdentifier", "")
+    except plistlib.InvalidFileException, ExpatError, ValueError:
+        # Some apps ship a plist only Apple's parsers accept.
+        return ""
+
+
+def read_apps(directory: Path) -> list[App]:
+    """List apps that did not come with macOS or from Apple."""
+    apps = []
+    for path in [*directory.glob("*.app"), *directory.glob("*/*.app")]:
+        if path.name.startswith("."):
+            continue
+        # iPhone and iPad apps have no Contents and only come from the App Store.
+        if (path / "Wrapper").is_dir():
+            apps.append(App(path, path.name, "", True))
+            continue
+        info = path / "Contents/Info.plist"
+        if not info.is_file():
+            continue
+        bundle_id = bundle_id_of(info)
+        if bundle_id.startswith("com.apple."):
+            continue
+        store_receipt = path / "Contents/_MASReceipt/receipt"
+        apps.append(App(path, path.name, bundle_id, store_receipt.is_file()))
+    return apps
+
+
+def casks_for(*, app: App, casks: list[dict]) -> list[dict]:
+    """Casks that name this app file; `name@channel` variants only if alone."""
+    matches = [c for c in casks if app.name in claim_of(c).files]
+    return [c for c in matches if "@" not in c["token"]] or matches
+
+
+def describe_cask(*, cask: dict, listed: list[str]) -> str:
+    if cask.get("disabled"):
+        return f"{cask['token']} (disabled)"
+    if cask["token"] in listed:
+        return f"{cask['token']} (listed)"
+    return cask["token"]
+
+
+def from_homebrew(*, app: App, claims: list[Claim], receipt: Receipt) -> bool:
+    if any(app.name in c.files or app.bundle_id in c.bundle_ids for c in claims):
+        return True
+    patterns = [pattern for claim in claims for pattern in claim.package_ids]
+    package_id = receipt(app.path) if patterns else None
+    return package_id is not None and any(
+        re.fullmatch(pattern, package_id) for pattern in patterns
+    )
+
+
+def compare_apps(
+    *,
+    apps: list[App],
+    installed: list[dict],
+    linked: set[str],
+    casks: Casks,
+    receipt: Receipt,
+    listed: list[str],
+) -> tuple[list[Finding], dict[str, str]]:
+    """Apps Homebrew did not install, and the listed casks they stand in for."""
+    claims = [claim_of(cask) for cask in installed]
+    by_hand = [
+        app
+        for app in apps
+        if not app.from_app_store
+        and app.name not in linked
+        and not from_homebrew(app=app, claims=claims, receipt=receipt)
+    ]
+    if not by_hand:
+        return [], {}
+    catalog = casks()
+    findings, stand_ins = [], {}
+    for app in by_hand:
+        matches = casks_for(app=app, casks=catalog)
+        names = ", ".join(describe_cask(cask=c, listed=listed) for c in matches)
+        note = f"cask {names}" if names else None
+        findings.append(Finding("app", app.name, note, "ok"))
+        stand_ins |= {c["token"]: app.name for c in matches if c["token"] in listed}
+    return findings, stand_ins
 
 
 def parse_package(*, kind: str, raw: dict) -> Package:
@@ -92,8 +252,7 @@ def parse_package(*, kind: str, raw: dict) -> Package:
     )
 
 
-def brew_info(*, brew: Brew, args: Sequence[str]) -> list[Package]:
-    data = json.loads(brew("info", "--json=v2", *args))
+def parse_packages(data: dict) -> list[Package]:
     return [
         parse_package(kind=kind, raw=raw)
         for kind, key in (("formula", "formulae"), ("cask", "casks"))
@@ -106,7 +265,8 @@ def look_up(*, brew: Brew, kind: str, names: list[str]) -> dict[str, Package | N
     if not names:
         return {}
     try:
-        packages = brew_info(brew=brew, args=[f"--{kind}", *names])
+        output = brew("info", "--json=v2", f"--{kind}", *names)
+        packages = parse_packages(json.loads(output))
     except subprocess.CalledProcessError as error:
         # One unknown name fails the whole batch.
         if len(names) > 1:
@@ -200,10 +360,20 @@ def find_stale(*, kind: str, name: str, package: Package | None) -> Finding | No
     return None
 
 
-def compare(*, brew: Brew, vars_file: Path, ignore_file: Path) -> Report:
+def compare(
+    *,
+    brew: Brew,
+    casks: Casks,
+    receipt: Receipt,
+    vars_file: Path,
+    ignore_file: Path,
+    apps_dir: Path | None,
+) -> Report:
+    """Compare the lists with this Mac; `apps_dir=None` skips the apps."""
     listed = read_lists(vars_file.read_text())
     ignored = read_ignored(ignore_file)
-    installed = brew_info(brew=brew, args=["--installed"])
+    data = json.loads(brew("info", "--json=v2", "--installed"))
+    installed = parse_packages(data)
     # A plain `brew info --installed` also reports dependencies.
     requested = set(brew("leaves", "--installed-on-request").split())
 
@@ -226,6 +396,24 @@ def compare(*, brew: Brew, vars_file: Path, ignore_file: Path) -> Report:
             if (finding := find_stale(kind=kind, name=name, package=package))
         ]
 
+    apps = read_apps(apps_dir) if apps_dir else []
+    by_hand, stand_ins = compare_apps(
+        apps=apps,
+        installed=data.get("casks", []),
+        # Homebrew's own links, since a cask may rename its app after installing.
+        linked={p.name for p in Path(brew("--caskroom").strip()).glob("*/*/*.app")},
+        casks=casks,
+        receipt=receipt,
+        listed=listed["cask"],
+    )
+    missing = [
+        replace(f, note=f"{stand_ins[f.name]} is there, not from Homebrew")
+        if f.kind == "cask" and f.name in stand_ins
+        else f
+        for f in missing
+    ]
+    store = [Finding("app", a.name, None, "ok") for a in apps if a.from_app_store]
+
     def keep(findings: list[Finding]) -> list[Finding]:
         return sorted(
             (f for f in findings if (f.kind, f.name) not in ignored),
@@ -242,9 +430,19 @@ def compare(*, brew: Brew, vars_file: Path, ignore_file: Path) -> Report:
         ),
         key=lambda f: (f.kind, f.name),
     )
-    hidden = len(unlisted) + len(missing) + len(stale)
-    shown = len(kept_unlisted) + len(kept_missing) + len(kept_stale)
-    return Report(kept_unlisted, kept_missing, kept_stale, hidden - shown)
+    kept_apps, kept_store = keep(by_hand), keep(store)
+    hidden = sum(map(len, (unlisted, missing, stale, by_hand, store)))
+    shown = sum(
+        map(len, (kept_unlisted, kept_missing, kept_stale, kept_apps, kept_store))
+    )
+    return Report(
+        kept_unlisted,
+        kept_missing,
+        kept_stale,
+        kept_apps,
+        kept_store,
+        hidden - shown,
+    )
 
 
 def format_report(report: Report) -> str:
@@ -261,6 +459,16 @@ def format_report(report: Report) -> str:
             if plain := [f.name for f in findings if f.kind == kind and not f.note]:
                 lines.append(f"  {kind}: {' '.join(plain)}")
         lines += [f"  {f.kind} {f.name}: {f.note}" for f in findings if f.note]
+    if report.apps:
+        lines.append(
+            f"Apps not from Homebrew, the App Store or Apple ({len(report.apps)})"
+        )
+        lines += [f"  {f.name}: {f.note}" for f in report.apps if f.note]
+        if plain := [f.name for f in report.apps if not f.note]:
+            lines.append(f"  no cask: {', '.join(plain)}")
+    if report.app_store:
+        lines.append(f"App Store apps ({len(report.app_store)})")
+        lines.append(f"  {', '.join(f.name for f in report.app_store)}")
     if not lines:
         lines.append("Nothing to do.")
     if report.ignored:
@@ -288,8 +496,21 @@ def pick(*, value: str, findings: list[Finding]) -> Finding:
     return next(iter(matches.values()))
 
 
+def casks_of_apps(apps: list[Finding]) -> list[Finding]:
+    """The casks, not yet listed, that could take over a hand-installed app."""
+    findings = []
+    for app in apps:
+        for entry in app.note.removeprefix("cask ").split(", ") if app.note else []:
+            token, _, mark = entry.partition(" ")
+            if mark != "(listed)":
+                status = "disabled" if mark == "(disabled)" else "ok"
+                findings.append(Finding("cask", token, None, status))
+    return findings
+
+
 def add(*, values: list[str], report: Report, vars_file: Path) -> list[Finding]:
-    chosen = [pick(value=value, findings=report.unlisted) for value in values]
+    addable = [*report.unlisted, *casks_of_apps(report.apps)]
+    chosen = [pick(value=value, findings=addable) for value in values]
     if broken := [f.name for f in chosen if f.status in ("gone", "disabled")]:
         raise ValueError(f"Homebrew cannot install: {', '.join(broken)}")
     text = vars_file.read_text()
@@ -301,7 +522,13 @@ def add(*, values: list[str], report: Report, vars_file: Path) -> list[Finding]:
 
 def ignore(*, values: list[str], report: Report, ignore_file: Path) -> list[Finding]:
     deprecated = [f for f in report.stale if f.status == "deprecated"]
-    findings = [*report.unlisted, *report.missing, *deprecated]
+    findings = [
+        *report.unlisted,
+        *report.missing,
+        *deprecated,
+        *report.apps,
+        *report.app_store,
+    ]
     chosen = [pick(value=value, findings=findings) for value in values]
     ignore_file.parent.mkdir(parents=True, exist_ok=True)
     with ignore_file.open("a") as file:
@@ -309,7 +536,7 @@ def ignore(*, values: list[str], report: Report, ignore_file: Path) -> list[Find
     return chosen
 
 
-def main(argv: Sequence[str], *, brew: Brew) -> int:
+def main(argv: Sequence[str], *, brew: Brew, casks: Casks, receipt: Receipt) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--json", action="store_true", help="print the report as JSON")
@@ -326,9 +553,18 @@ def main(argv: Sequence[str], *, brew: Brew) -> int:
     )
     parser.add_argument("--vars-file", type=Path, default=VARS_FILE)
     parser.add_argument("--ignore-file", type=Path, default=IGNORE_FILE)
+    parser.add_argument("--apps-dir", type=Path, default=APPS_DIR)
     args = parser.parse_args(argv)
 
-    report = compare(brew=brew, vars_file=args.vars_file, ignore_file=args.ignore_file)
+    report = compare(
+        brew=brew,
+        casks=casks,
+        receipt=receipt,
+        vars_file=args.vars_file,
+        ignore_file=args.ignore_file,
+        # `--check` is about the lists only, so it needs no download.
+        apps_dir=None if args.check else args.apps_dir,
+    )
     try:
         if args.add:
             for f in add(values=args.add, report=report, vars_file=args.vars_file):
@@ -351,4 +587,4 @@ def main(argv: Sequence[str], *, brew: Brew) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:], brew=run_brew))
+    sys.exit(main(sys.argv[1:], brew=run_brew, casks=fetch_casks, receipt=run_pkgutil))

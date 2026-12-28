@@ -84,9 +84,11 @@ It reports:
 
 - what you installed yourself but did not list (dependencies are left out);
 - what is listed but not installed;
-- listed names that Homebrew renamed, disabled, deprecated or no longer has.
+- listed names that Homebrew renamed, disabled, deprecated or no longer has;
+- apps in `/Applications` installed by hand (not from Homebrew, the App Store or Apple), with their cask if there is one;
+- App Store apps.
 
-It only reads Homebrew. Ignored names stay outside this repository, in `~/.config/macos-provisioning/ignore`.
+It changes nothing on the Mac; to look apps up it downloads Homebrew's public cask list. Ignored names stay outside this repository, in `~/.config/macos-provisioning/ignore`.
 [`docs/drift-loop.md`](docs/drift-loop.md) is a prompt for an agent that does this every week.
 
 ## Testing
