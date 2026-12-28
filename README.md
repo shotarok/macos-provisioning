@@ -31,7 +31,22 @@ An ansible-playbook to provision shotarok's macOS.
    $ uv run --locked ansible-playbook -i hosts localhost.yml
    ```
 
+Some casks need your password: a dialog asks for it.
+
 `uv run --locked` installs the Ansible version in `uv.lock` (and its Python) and checks every download against the hashes there. Ansible is not taken from Homebrew.
+
+### Dry run
+
+```console
+$ uv run --locked ansible-playbook -i hosts localhost.yml --check --diff
+```
+
+`changed` marks what a real run would change. It cannot tell you:
+
+- whether an install would succeed (download, checksum, conflict, password);
+- which installed packages are outdated, because the playbook never upgrades;
+- what you installed or changed by hand that the playbook does not list;
+- what restarting the Dock and Finder would do, because handlers do not run.
 
 ### Run specific tasks
 ```console
@@ -52,13 +67,13 @@ No file is written by both. This playbook never deletes what is already on a Mac
 | `~/.tmux.conf`, `~/.gitexcludesfile` | this playbook |
 | `~/.gitconfig` (only the keys in `roles/gitconfig`) | this playbook |
 
-## PR's Workflow
+## CI
 
-1. PR approved → 'ready-to-merge' label added
-2. Label triggers ansible-playbook CI
-3. New commits to labeled PR → CI automatically re-runs (with old jobs canceled)
-4. If CI passes → PR ready for merge
-5. If CI fails → label removed, PR blocked from merge
+The macOS workflow runs on every pull request, monthly, and on demand, on `macos-latest` and on macOS 27.
+It removes the listed packages the runner already has, then does a dry run, a run, a second run that must change nothing, and a dry run that must report no drift.
+It does not test installing the command line tools or Homebrew, or the password dialog.
+
+The monthly run re-enables its own workflow so that GitHub does not switch it off after 60 quiet days.
 
 ## References
 
