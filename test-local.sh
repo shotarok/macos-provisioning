@@ -190,7 +190,17 @@ command_line_tools() {
   remote <<'GUEST'
 xcode-select -p && exit 0
 touch /tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
-label=$(softwareupdate -l 2>&1 | sed -n 's/^\* Label: \(Command Line Tools.*\)$/\1/p' | sort -V | tail -1)
+# Right after a first boot, the list is sometimes still empty.
+for attempt in 1 2 3 4 5 6; do
+  label=$(softwareupdate -l 2>&1 | sed -n 's/^\* Label: \(Command Line Tools.*\)$/\1/p' | sort -V | tail -1) || true
+  [[ -n $label ]] && break
+  echo "no Command Line Tools listed yet (try $attempt)"
+  sleep 30
+done
+if [[ -z $label ]]; then
+  echo 'softwareupdate lists no Command Line Tools' >&2
+  exit 1
+fi
 sudo softwareupdate -i "$label"
 xcode-select -p
 GUEST
