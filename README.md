@@ -38,6 +38,9 @@ zsh is not set up here. It comes from my dotfiles repository.
    ```
 
 Some casks need your password: a dialog asks for it.
+`claude-code` and `tailscale-app` are skipped on a Mac that already has Claude Code or Tailscale from elsewhere.
+
+On the Mac that runs the local VM test, add `-e install_tart=true` to install Tart as well.
 
 `uv run --locked` installs the Ansible version in `uv.lock` (and its Python) and checks every download against
 the hashes there. Ansible is not taken from Homebrew.

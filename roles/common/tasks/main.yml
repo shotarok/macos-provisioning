@@ -3,6 +3,9 @@
   ansible.builtin.import_tasks: homebrew.yml
 - name: Install homebrew cask packages
   ansible.builtin.import_tasks: homebrew-cask.yml
+- name: Install Tart
+  ansible.builtin.import_tasks: tart.yml
+  when: install_tart | default(false) | bool
 - name: Set up dotfiles
   ansible.builtin.import_tasks: dotfiles.yml
 - name: Set up macos settings
