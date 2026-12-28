@@ -1,0 +1,54 @@
+- name: Look for Claude Code
+  ansible.builtin.stat:
+    path: "{{ lookup('env', 'HOME') }}/.local/bin/claude"
+    follow: false # a broken link is still somebody's install
+  register: common_claude
+  tags: claude
+
+- name: Claude Code would be installed
+  ansible.builtin.debug:
+    msg: "Claude Code {{ common_claude_version }} is missing"
+  changed_when: true
+  when: ansible_check_mode and not common_claude.stat.exists
+  tags: claude
+
+- name: Install Claude Code
+  when: not ansible_check_mode and not common_claude.stat.exists
+  tags: claude
+  block:
+    - name: Make a download directory
+      ansible.builtin.tempfile:
+        state: directory
+      register: common_claude_download
+
+    - name: Download the pinned Claude Code
+      ansible.builtin.get_url:
+        url: "https://downloads.claude.ai/claude-code-releases/{{ common_claude_version }}/darwin-arm64/claude"
+        dest: "{{ common_claude_download.path }}/claude"
+        checksum: "sha256:{{ common_claude_sha256 }}"
+        mode: "0755"
+
+    - name: Check that Anthropic signed it
+      ansible.builtin.command:
+        argv:
+          - codesign
+          - --verify
+          - --strict
+          - '-R=anchor apple generic and certificate leaf[subject.OU] = "Q6L2SF6YDW"'
+          - "{{ common_claude_download.path }}/claude"
+      changed_when: false
+
+    - name: Run its installer
+      ansible.builtin.command:
+        argv:
+          - "{{ common_claude_download.path }}/claude"
+          - install
+          - "{{ common_claude_version }}"
+      changed_when: true
+
+  always:
+    - name: Remove the download
+      ansible.builtin.file:
+        path: "{{ common_claude_download.path }}"
+        state: absent
+      when: common_claude_download.path is defined

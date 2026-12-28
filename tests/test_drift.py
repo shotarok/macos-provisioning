@@ -368,3 +368,16 @@ def test_check_passes_when_all_is_installed(
     )
 
     assert run("--check") == 0
+
+
+def test_optional_packages_are_neither_missing_nor_unlisted(
+    report: Callable[[], dict], vars_file: Path
+) -> None:
+    vars_file.write_text(
+        VARS + "common_homebrew_optional_packages:\n  - jq\n  - nope\n"
+    )
+
+    result = report()
+
+    assert "formula:jq" not in result["unlisted"]
+    assert "formula:nope" not in result["missing"]

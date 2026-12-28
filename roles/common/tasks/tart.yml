@@ -1,0 +1,15 @@
+- name: Add the Tart tap
+  community.general.homebrew_tap:
+    name: openai/tools
+  tags: tart
+
+- name: Trust the two Tart formulae, not the whole tap
+  ansible.builtin.command: brew trust --formula openai/tools/tart openai/tools/softnet
+  register: common_tart_trust
+  changed_when: "'Already trusted' not in common_tart_trust.stdout"
+  tags: tart
+
+- name: Install Tart
+  community.general.homebrew:
+    name: openai/tools/tart
+  tags: tart

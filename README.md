@@ -38,6 +38,14 @@ zsh is not set up here. It comes from my dotfiles repository.
    ```
 
 Some casks need your password: a dialog asks for it.
+`tailscale-app` is skipped on a Mac that already has Tailscale from elsewhere.
+
+Claude Code is not a cask. If `~/.local/bin/claude` is missing, the playbook downloads one pinned version, checks its
+SHA256 and Anthropic's signature, and runs its installer. It updates itself after that.
+An existing install is never touched. The playbook writes no dotfile, so `~/.local/bin` gets onto your `PATH` from
+your own dotfiles.
+
+On the Mac that runs the local VM test, add `-e install_tart=true` to install Tart as well.
 
 `uv run --locked` installs the Ansible version in `uv.lock` (and its Python) and checks every download against
 the hashes there. Ansible is not taken from Homebrew.

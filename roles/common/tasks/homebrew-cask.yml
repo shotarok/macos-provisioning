@@ -7,4 +7,9 @@
   environment:
     SUDO_ASKPASS: "{{ playbook_dir }}/bin/askpass"
   loop: "{{ common_homebrew_cask_packages }}"
+  vars:
+    # Installing the cask next to these would give a second copy, or overwrite the app.
+    installed_another_way:
+      tailscale-app: /Applications/Tailscale.app
+  when: installed_another_way[item] is not defined or installed_another_way[item] is not exists
   tags: cask

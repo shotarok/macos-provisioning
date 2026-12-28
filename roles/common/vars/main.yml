@@ -1,6 +1,5 @@
 common_homebrew_packages:
   - act
-  - ag
   - ansible
   - asdf
   - aspell
@@ -12,6 +11,7 @@ common_homebrew_packages:
   - colordiff
   - curl
   - direnv
+  - docker
   - emacs
   - ffmpeg
   - gh
@@ -22,8 +22,8 @@ common_homebrew_packages:
   - helm
   - htop
   - imagemagick
-  - java
   - jq
+  - jqp
   - kube-ps1
   - kubectx
   - kustomize
@@ -31,27 +31,33 @@ common_homebrew_packages:
   - nkf
   - node
   - ollama
+  - openjdk
   - openssl
   - peco
   - poetry
   - protobuf
   - python
+  - rbenv
   - readline
+  - sd
   - shellcheck
   - sponge
   - stern
   - terrascan
   - tfenv
+  - the_silver_searcher
   - tmux
   - tree
   - uv
   - watch
   - wget
+  - yazi
 
 common_homebrew_cask_packages:
   - 1password
   - 1password-cli
   - alfred
+  - antigravity-cli
   - calibre
   - chatgpt
   - claude
@@ -60,16 +66,20 @@ common_homebrew_cask_packages:
   - gcloud-cli
   - ghostty
   - google-chrome
-  - grok-build-app  # Cursor's cask, renamed
   - karabiner-elements
-  - licecap
+  - kiro-cli
   - notion
   - raycast
   - rectangle
   - rex-app
-  - slack
   - spotify
   - stats
+  - tailscale-app
   - visual-studio-code
   - xbar
   - zoom
+
+# Installed only with `-e install_tart=true`, on the Mac that runs test-local.sh.
+common_homebrew_optional_packages:
+  - openai/tools/softnet
+  - openai/tools/tart

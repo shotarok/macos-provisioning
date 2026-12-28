@@ -22,6 +22,7 @@ LIST_KEYS: Final[dict[str, str]] = {
     "formula": "common_homebrew_packages",
     "cask": "common_homebrew_cask_packages",
 }
+OPTIONAL_KEY: Final[str] = "common_homebrew_optional_packages"
 OFFICIAL_TAPS: Final[frozenset[str]] = frozenset({"homebrew/core", "homebrew/cask"})
 NOT_FOUND_ERRORS: Final[tuple[str, ...]] = ("No available", "is unavailable")
 ITEM: Final[re.Pattern[str]] = re.compile(r"  - ([\w@.+/-]+)\s*(?:#.*)?")
@@ -282,7 +283,7 @@ def look_up(*, brew: Brew, kind: str, names: list[str]) -> dict[str, Package | N
     }
 
 
-def read_lists(text: str) -> dict[str, list[str]]:
+def parse_lists(text: str) -> dict[str, list[str]]:
     lists: dict[str, list[str]] = {}
     key = None
     for number, line in enumerate(text.splitlines(), start=1):
@@ -295,6 +296,11 @@ def read_lists(text: str) -> dict[str, list[str]]:
             lists[key].append(item[1])
         else:
             raise ValueError(f"vars file line {number} is not a list item: {line!r}")
+    return lists
+
+
+def read_lists(text: str) -> dict[str, list[str]]:
+    lists = parse_lists(text)
     return {kind: lists[key] for kind, key in LIST_KEYS.items()}
 
 
@@ -370,7 +376,10 @@ def compare(
     apps_dir: Path | None,
 ) -> Report:
     """Compare the lists with this Mac; `apps_dir=None` skips the apps."""
-    listed = read_lists(vars_file.read_text())
+    text = vars_file.read_text()
+    listed = read_lists(text)
+    # Optional packages may be installed or not.
+    optional = parse_lists(text).get(OPTIONAL_KEY, [])
     ignored = read_ignored(ignore_file)
     data = json.loads(brew("info", "--json=v2", "--installed"))
     installed = parse_packages(data)
@@ -384,7 +393,7 @@ def compare(
             Finding(kind, p.name, describe(p), status_of(p))
             for p in have
             if (kind == "cask" or p.name in requested)
-            and not any(p.is_called(name) for name in names)
+            and not any(p.is_called(name) for name in [*names, *optional])
         ]
         absent = [n for n in names if not any(p.is_called(n) for p in have)]
         missing += [Finding(kind, name, None, "ok") for name in absent]
