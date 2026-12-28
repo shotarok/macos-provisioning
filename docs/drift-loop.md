@@ -25,6 +25,8 @@ The owner decides. They read on a phone, so be short.
      Say so when a note shows a third-party tap, because listing it means trusting that tap on every Mac.
    - `stale`: `renamed` means use the new name; `disabled` or `gone` means remove it; `deprecated` means name a replacement if you know one.
    - `missing`: removed on purpose, or not installed here yet? Never remove it from the list without asking.
+   - `apps`: installed by hand. If a cask is named, ask whether to list it; `--add CASK` works for these too.
+     `--ignore "app:Name.app"` records a no. `app_store` is for information only.
 5. macOS settings: for each task in `roles/common/tasks/osx-defaults.yml`, run `defaults read <domain> <key>`
    (`-g` when the task has no `domain`) and compare. Report differences. A missing key is a difference.
 6. Run `gh workflow list --all` and `gh run list --workflow ansible-playbook.yml --event schedule --limit 1`.
