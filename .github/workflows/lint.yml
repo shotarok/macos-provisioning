@@ -25,3 +25,7 @@ jobs:
           uv run --locked yamllint .
           uv run --locked ansible-lint
           shellcheck bin/askpass
+          uv run --locked ruff check .
+          uv run --locked ruff format --check .
+          uv run --locked isort --check .
+          uv run --locked pytest

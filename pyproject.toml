@@ -6,4 +6,20 @@ requires-python = "==3.14.*"
 dependencies = ["ansible==15.1.0"]
 
 [dependency-groups]
-dev = ["ansible-lint==26.11.1", "yamllint==1.38.0"]
+dev = [
+    "ansible-lint==26.11.1",
+    "isort==9.0.2",
+    "pytest==9.2.0",
+    "ruff==0.17.8",
+    "yamllint==1.38.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP", "SIM"]
+
+[tool.isort]
+profile = "black"
+src_paths = ["scripts", "tests"]
