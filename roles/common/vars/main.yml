@@ -1,6 +1,5 @@
 common_homebrew_packages:
   - act
-  - ag
   - ansible
   - asdf
   - aspell
@@ -23,7 +22,6 @@ common_homebrew_packages:
   - helm
   - htop
   - imagemagick
-  - java
   - jq
   - jqp
   - kube-ps1
@@ -33,6 +31,7 @@ common_homebrew_packages:
   - nkf
   - node
   - ollama
+  - openjdk
   - openssl
   - peco
   - poetry
@@ -46,6 +45,7 @@ common_homebrew_packages:
   - stern
   - terrascan
   - tfenv
+  - the_silver_searcher
   - tmux
   - tree
   - uv
