@@ -61,7 +61,6 @@ common_homebrew_cask_packages:
   - calibre
   - chatgpt
   - claude
-  - claude-code
   - discord
   - docker-desktop
   - gcloud-cli

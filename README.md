@@ -38,7 +38,11 @@ zsh is not set up here. It comes from my dotfiles repository.
    ```
 
 Some casks need your password: a dialog asks for it.
-`claude-code` and `tailscale-app` are skipped on a Mac that already has Claude Code or Tailscale from elsewhere.
+`tailscale-app` is skipped on a Mac that already has Tailscale from elsewhere.
+
+Claude Code is not a cask. If `~/.local/bin/claude` is missing, the playbook downloads one pinned version, checks its
+SHA256 and Anthropic's signature, and runs its installer. It updates itself after that.
+An existing install is never touched.
 
 On the Mac that runs the local VM test, add `-e install_tart=true` to install Tart as well.
 

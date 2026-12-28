@@ -6,6 +6,8 @@
 - name: Install Tart
   ansible.builtin.import_tasks: tart.yml
   when: install_tart | default(false) | bool
+- name: Install Claude Code
+  ansible.builtin.import_tasks: claude-code.yml
 - name: Set up dotfiles
   ansible.builtin.import_tasks: dotfiles.yml
 - name: Set up macos settings
