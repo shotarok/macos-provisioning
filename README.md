@@ -40,6 +40,16 @@ $ ansible-playbook -i hosts localhost.yml --list-tasks
 $ ansible-playbook -i hosts -vv localhost.yml --tags cask
 ```
 
+## Which tool writes which file
+
+No file is written by both. This playbook never deletes what is already on a Mac.
+
+| File | Written by |
+| --- | --- |
+| zsh files (`~/.zshrc`, `~/.zprofile`), oh-my-zsh | my dotfiles repo ([chezmoi](https://www.chezmoi.io/)) |
+| `~/.tmux.conf`, `~/.gitexcludesfile` | this playbook |
+| `~/.gitconfig` (only the keys in `roles/gitconfig`) | this playbook |
+
 ## PR's Workflow
 
 1. PR approved → 'ready-to-merge' label added
