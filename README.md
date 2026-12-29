@@ -141,11 +141,16 @@ there.
 
 ### CI
 
-The macOS workflow runs on every pull request, monthly, and on demand, on `macos-latest` and on macOS 27.
+The full macOS test runs weekly and on demand, on `macos-latest` and on macOS 27.
 It removes the listed packages the runner already has, then does a dry run, a run, a second run that must change
 nothing, a dry run that must report no drift, and `drift.py --check`.
 
-The monthly run re-enables its own workflow so that GitHub does not switch it off after 60 quiet days.
+A pull request runs the same steps on `macos-latest`, but only for the parts it changes: the tags of the changed
+files, and only the packages it adds. `drift.py --check` needs every package, so it is left out.
+[`ci_scope.py`](scripts/ci_scope.py) chooses. A shared file such as `uv.lock`, or a file it does not know, still gets
+the full test. To run the full test for a branch: `gh workflow run ansible-playbook.yml --ref BRANCH`.
+
+The weekly run re-enables its own workflow so that GitHub does not switch it off after 60 quiet days.
 
 ### Local test in a throwaway VM
 
