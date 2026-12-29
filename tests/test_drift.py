@@ -95,6 +95,13 @@ def vars_file(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
+def settings_file(tmp_path: Path) -> Path:
+    path = tmp_path / "osx.yml"
+    path.write_text("common_osx_defaults: []\ncommon_osx_hotkeys: []\n")
+    return path
+
+
+@pytest.fixture
 def ignore_file(tmp_path: Path) -> Path:
     return tmp_path / "config" / "ignore"
 
@@ -136,22 +143,34 @@ def catalog() -> list[dict]:
 
 
 @pytest.fixture
+def mac() -> dict:
+    """The stored settings by domain; tests fill it."""
+    return {}
+
+
+@pytest.fixture
 def run(
     brew: FakeBrew,
     catalog: list[dict],
     vars_file: Path,
+    settings_file: Path,
     ignore_file: Path,
     apps_dir: Path,
+    mac: dict,
 ) -> Callable[..., int]:
     def _run(*argv: str) -> int:
         files = ["--vars-file", str(vars_file), "--ignore-file", str(ignore_file)]
-        options = [*files, "--apps-dir", str(apps_dir)]
+        settings = ["--settings-file", str(settings_file)]
+        options = [*files, *settings, "--apps-dir", str(apps_dir)]
         receipts = {"Viewer.app": "com.example.pkg.viewer"}
         return drift.main(
             [*argv, *options],
             brew=brew,
             casks=lambda: catalog,
             receipt=lambda path: receipts.get(path.name),
+            export=lambda domain, host: mac.get(domain, {}),
+            domains=lambda host: [],
+            ask=lambda prompt: "",
         )
 
     return _run
@@ -186,6 +205,8 @@ def test_report(report: Callable[[], dict]) -> None:
         "stale": ["cask:cursor", "cask:slack", "formula:vanished"],
         "apps": [],
         "app_store": [],
+        "differs": [],
+        "unmanaged": [],
         "ignored": 0,
     }
 
@@ -321,6 +342,8 @@ def test_brew_failure_is_not_read_as_gone(
 
     with pytest.raises(subprocess.CalledProcessError):
         drift.compare(
+            differs=[],
+            unmanaged=[],
             brew=offline,
             casks=list,
             receipt=lambda _: None,

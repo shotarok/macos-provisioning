@@ -98,6 +98,7 @@ $ uv run --locked scripts/drift.py                   # compare the lists with th
 $ uv run --locked scripts/drift.py --json            # the same, for scripts
 $ uv run --locked scripts/drift.py --add ripgrep     # add to the vars file, sorted
 $ uv run --locked scripts/drift.py --ignore ripgrep  # or stop reporting it on this Mac
+$ uv run --locked scripts/drift.py --record          # what did that System Settings change store?
 ```
 
 It reports:
@@ -106,7 +107,13 @@ It reports:
 - what is listed but not installed;
 - listed names that Homebrew renamed, disabled, deprecated or no longer has;
 - apps in `/Applications` installed by hand (not from Homebrew, the App Store or Apple), with their cask if there is one;
-- App Store apps.
+- App Store apps;
+- listed macOS settings whose value on this Mac differs (`--add KEY` takes this Mac's value);
+- well-known settings changed here but not listed, from a watch list in [`osx_settings.py`](scripts/osx_settings.py).
+
+`--record` reads every preference domain, waits while you change something, reads them again and offers to add what
+changed. The snapshots stay in memory. A value that looks like a path, an address or a sentence is never printed or
+added. This repository is public, so read a line before adding it: a domain name can name an app.
 
 It changes nothing on the Mac; to look apps up it downloads Homebrew's public cask list. Ignored names stay outside this repository, in `~/.config/macos-provisioning/ignore`.
 [`docs/drift-loop.md`](docs/drift-loop.md) is a prompt for an agent that does this every week.

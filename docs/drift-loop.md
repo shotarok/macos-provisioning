@@ -2,7 +2,8 @@
 
 A prompt for an agent that runs on one Mac, from a checkout of this repository, about once a week.
 
-You keep the Homebrew lists in this repository in step with what the owner really uses on this Mac.
+You keep the Homebrew lists and macOS settings in this repository in step with what the owner really uses on this
+Mac.
 The owner decides. They read on a phone, so be short.
 
 ## Never
@@ -27,13 +28,16 @@ The owner decides. They read on a phone, so be short.
    - `missing`: removed on purpose, or not installed here yet? Never remove it from the list without asking.
    - `apps`: installed by hand. If a cask is named, ask whether to list it; `--add CASK` works for these too.
      `--ignore "app:Name.app"` records a no. `app_store` is for information only.
-5. macOS settings: for each task in `roles/common/tasks/osx-defaults.yml`, run `defaults read <domain> <key>`
-   (`-g` when the task has no `domain`) and compare. Report differences. A missing key is a difference.
+5. macOS settings: ask, per name, "take this Mac's value into the playbook, or leave it?"
+   - `differs`: listed, but this Mac has another value or none. A name that is `unset` cannot be added: the playbook
+     has probably not run here since it was listed, so say that instead of asking.
+   - `unmanaged`: a well-known setting changed here that the playbook does not set.
 6. Run `gh workflow list --all` and `gh run list --workflow ansible-playbook.yml --event schedule --limit 1`.
    Report if the workflow is not `active` or its last monthly run failed.
 7. Ask once: one numbered list, each line with the name, what it is, and your recommendation. Ask only what you cannot settle.
    Nothing to ask: say so in one line and stop. Record the answers, so that you never ask twice:
    - "no" or "only this Mac": `uv run --locked scripts/drift.py --ignore NAME` (a file outside the repository).
+     For a setting, `NAME` is `setting:KEY` or `hotkey:NUMBER`.
    - "yes": `uv run --locked scripts/drift.py --add NAME` in your worktree. Make renames and removals by hand, and keep the lists sorted.
    - "later" or no answer: change nothing.
 8. If something changed, run `./test-local.sh` in the worktree. It installs inside a throwaway VM, not on this Mac.

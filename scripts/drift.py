@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Compare the playbook's Homebrew lists with this Mac. Never installs anything."""
+"""Compare the playbook's packages and macOS settings with this Mac.
+
+Never installs anything or changes a setting.
+"""
 
 from __future__ import annotations
 
@@ -18,6 +21,10 @@ from pathlib import Path
 from typing import Final
 from xml.parsers.expat import ExpatError
 
+import osx_record
+import osx_settings
+from osx_settings import Change, Export
+
 LIST_KEYS: Final[dict[str, str]] = {
     "formula": "common_homebrew_packages",
     "cask": "common_homebrew_cask_packages",
@@ -28,6 +35,7 @@ NOT_FOUND_ERRORS: Final[tuple[str, ...]] = ("No available", "is unavailable")
 ITEM: Final[re.Pattern[str]] = re.compile(r"  - ([\w@.+/-]+)\s*(?:#.*)?")
 REPO: Final[Path] = Path(__file__).resolve().parent.parent
 VARS_FILE: Final[Path] = REPO / "roles/common/vars/main.yml"
+SETTINGS_FILE: Final[Path] = REPO / "roles/common/vars/osx.yml"
 IGNORE_FILE: Final[Path] = Path.home() / ".config/macos-provisioning/ignore"
 APPS_DIR: Final[Path] = Path("/Applications")
 # The list Homebrew itself installs from; `brew info` cannot dump every cask.
@@ -67,6 +75,8 @@ class Report:
     stale: list[Finding]
     apps: list[Finding]
     app_store: list[Finding]
+    differs: list[Finding]
+    unmanaged: list[Finding]
     ignored: int
 
 
@@ -366,8 +376,26 @@ def find_stale(*, kind: str, name: str, package: Package | None) -> Finding | No
     return None
 
 
+def setting_findings(changes: list[Change]) -> list[Finding]:
+    """One finding per key, however many domains hold it."""
+    notes: dict[tuple[str, str], dict[str, None]] = {}
+    for change in changes:
+        note = change.note
+        if change.kind == "hotkey" and (
+            label := osx_settings.SHORTCUTS.get(int(change.key))
+        ):
+            note = f"{label}, {note}"
+        notes.setdefault((change.kind, change.key), {})[note] = None
+    return [
+        Finding(kind, name, "; ".join(found), "ok")
+        for (kind, name), found in notes.items()
+    ]
+
+
 def compare(
     *,
+    differs: list[Change],
+    unmanaged: list[Change],
     brew: Brew,
     casks: Casks,
     receipt: Receipt,
@@ -439,19 +467,17 @@ def compare(
         ),
         key=lambda f: (f.kind, f.name),
     )
-    kept_apps, kept_store = keep(by_hand), keep(store)
-    hidden = sum(map(len, (unlisted, missing, stale, by_hand, store)))
-    shown = sum(
-        map(len, (kept_unlisted, kept_missing, kept_stale, kept_apps, kept_store))
-    )
-    return Report(
+    settings = [setting_findings(differs), setting_findings(unmanaged)]
+    kept = [
         kept_unlisted,
         kept_missing,
         kept_stale,
-        kept_apps,
-        kept_store,
-        hidden - shown,
-    )
+        keep(by_hand),
+        keep(store),
+        *map(keep, settings),
+    ]
+    found = [unlisted, missing, stale, by_hand, store, *settings]
+    return Report(*kept, ignored=sum(map(len, found)) - sum(map(len, kept)))
 
 
 def format_report(report: Report) -> str:
@@ -478,6 +504,16 @@ def format_report(report: Report) -> str:
     if report.app_store:
         lines.append(f"App Store apps ({len(report.app_store)})")
         lines.append(f"  {', '.join(f.name for f in report.app_store)}")
+    for title, findings in (
+        ("Settings that differ, list -> this Mac", report.differs),
+        ("Settings changed here, not listed, fresh Mac -> this Mac", report.unmanaged),
+    ):
+        if findings:
+            lines.append(f"{title} ({len(findings)})")
+            lines += [
+                f"  {'hotkey:' if f.kind == 'hotkey' else ''}{f.name}: {f.note}"
+                for f in findings
+            ]
     if not lines:
         lines.append("Nothing to do.")
     if report.ignored:
@@ -487,7 +523,8 @@ def format_report(report: Report) -> str:
 
 def problems(report: Report) -> list[Finding]:
     """What a finished playbook run must not leave behind."""
-    return [*report.missing, *(f for f in report.stale if f.status != "deprecated")]
+    stale = [f for f in report.stale if f.status != "deprecated"]
+    return [*report.missing, *stale, *report.differs]
 
 
 def pick(*, value: str, findings: list[Finding]) -> Finding:
@@ -501,7 +538,8 @@ def pick(*, value: str, findings: list[Finding]) -> Finding:
     if not matches:
         raise ValueError(f"{value} is not in the report")
     if len(matches) > 1:
-        raise ValueError(f"{value} is ambiguous: use formula:{name} or cask:{name}")
+        choices = " or ".join(f"{found}:{name}" for found, _ in matches)
+        raise ValueError(f"{value} is ambiguous: use {choices}")
     return next(iter(matches.values()))
 
 
@@ -517,14 +555,30 @@ def casks_of_apps(apps: list[Finding]) -> list[Finding]:
     return findings
 
 
-def add(*, values: list[str], report: Report, vars_file: Path) -> list[Finding]:
-    addable = [*report.unlisted, *casks_of_apps(report.apps)]
+def add(
+    *,
+    values: list[str],
+    report: Report,
+    changes: list[Change],
+    vars_file: Path,
+    settings_file: Path,
+) -> list[Finding]:
+    addable = [
+        *report.unlisted,
+        *casks_of_apps(report.apps),
+        *report.differs,
+        *report.unmanaged,
+    ]
     chosen = [pick(value=value, findings=addable) for value in values]
     if broken := [f.name for f in chosen if f.status in ("gone", "disabled")]:
         raise ValueError(f"Homebrew cannot install: {', '.join(broken)}")
+    names = {(f.kind, f.name) for f in chosen}
+    if wanted := [c for c in changes if (c.kind, c.key) in names]:
+        osx_settings.write(path=settings_file, changes=wanted)
     text = vars_file.read_text()
     for finding in chosen:
-        text = insert_sorted(text=text, kind=finding.kind, name=finding.name)
+        if finding.kind in LIST_KEYS:
+            text = insert_sorted(text=text, kind=finding.kind, name=finding.name)
     vars_file.write_text(text)
     return chosen
 
@@ -537,6 +591,8 @@ def ignore(*, values: list[str], report: Report, ignore_file: Path) -> list[Find
         *deprecated,
         *report.apps,
         *report.app_store,
+        *report.differs,
+        *report.unmanaged,
     ]
     chosen = [pick(value=value, findings=findings) for value in values]
     ignore_file.parent.mkdir(parents=True, exist_ok=True)
@@ -545,27 +601,56 @@ def ignore(*, values: list[str], report: Report, ignore_file: Path) -> list[Find
     return chosen
 
 
-def main(argv: Sequence[str], *, brew: Brew, casks: Casks, receipt: Receipt) -> int:
+def main(
+    argv: Sequence[str],
+    *,
+    brew: Brew,
+    casks: Casks,
+    receipt: Receipt,
+    export: Export,
+    domains: osx_record.Domains,
+    ask: Callable[[str], str],
+) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--json", action="store_true", help="print the report as JSON")
     action.add_argument(
         "--check",
         action="store_true",
-        help="print the report; fail if a listed package is missing or broken",
+        help="print the report; fail if this Mac lacks what is listed",
     )
     action.add_argument(
-        "--add", nargs="+", metavar="NAME", help="add unlisted names to the vars file"
+        "--add", nargs="+", metavar="NAME", help="put reported names into the lists"
     )
     action.add_argument(
         "--ignore", nargs="+", metavar="NAME", help="stop reporting names on this Mac"
     )
+    action.add_argument(
+        "--record",
+        action="store_true",
+        help="show what a change in System Settings stores, and offer to add it",
+    )
     parser.add_argument("--vars-file", type=Path, default=VARS_FILE)
+    parser.add_argument("--settings-file", type=Path, default=SETTINGS_FILE)
     parser.add_argument("--ignore-file", type=Path, default=IGNORE_FILE)
     parser.add_argument("--apps-dir", type=Path, default=APPS_DIR)
     args = parser.parse_args(argv)
 
+    if args.record:
+        try:
+            osx_record.record(
+                export=export, domains=domains, ask=ask, path=args.settings_file
+            )
+        except ValueError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
+        return 0
+
+    differs = osx_settings.differing(path=args.settings_file, export=export)
+    unmanaged = osx_settings.unmanaged(path=args.settings_file, export=export)
     report = compare(
+        differs=differs,
+        unmanaged=unmanaged,
         brew=brew,
         casks=casks,
         receipt=receipt,
@@ -576,7 +661,14 @@ def main(argv: Sequence[str], *, brew: Brew, casks: Casks, receipt: Receipt) -> 
     )
     try:
         if args.add:
-            for f in add(values=args.add, report=report, vars_file=args.vars_file):
+            chosen = add(
+                values=args.add,
+                report=report,
+                changes=[*differs, *unmanaged],
+                vars_file=args.vars_file,
+                settings_file=args.settings_file,
+            )
+            for f in chosen:
                 print(f"added {f.kind} {f.name}")
         elif args.ignore:
             chosen = ignore(
@@ -596,4 +688,14 @@ def main(argv: Sequence[str], *, brew: Brew, casks: Casks, receipt: Receipt) -> 
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:], brew=run_brew, casks=fetch_casks, receipt=run_pkgutil))
+    sys.exit(
+        main(
+            sys.argv[1:],
+            brew=run_brew,
+            casks=fetch_casks,
+            receipt=run_pkgutil,
+            export=osx_settings.run_export,
+            domains=osx_record.run_domains,
+            ask=input,
+        )
+    )
