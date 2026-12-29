@@ -107,6 +107,16 @@ def ignore_file(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
+def private_file(tmp_path: Path) -> Path:
+    return tmp_path / "config" / "Brewfile.private"
+
+
+@pytest.fixture
+def local_ignore_file(tmp_path: Path) -> Path:
+    return tmp_path / "config" / "ignore.local"
+
+
+@pytest.fixture
 def apps_dir(tmp_path: Path) -> Path:
     path = tmp_path / "Applications"
     path.mkdir()
@@ -155,13 +165,17 @@ def run(
     vars_file: Path,
     settings_file: Path,
     ignore_file: Path,
+    local_ignore_file: Path,
+    private_file: Path,
     apps_dir: Path,
     mac: dict,
 ) -> Callable[..., int]:
     def _run(*argv: str) -> int:
         files = ["--vars-file", str(vars_file), "--ignore-file", str(ignore_file)]
         settings = ["--settings-file", str(settings_file)]
-        options = [*files, *settings, "--apps-dir", str(apps_dir)]
+        private = ["--private-file", str(private_file)]
+        local = ["--local-ignore-file", str(local_ignore_file)]
+        options = [*files, *settings, *private, *local, "--apps-dir", str(apps_dir)]
         receipts = {"Viewer.app": "com.example.pkg.viewer"}
         return drift.main(
             [*argv, *options],
@@ -348,7 +362,8 @@ def test_brew_failure_is_not_read_as_gone(
             casks=list,
             receipt=lambda _: None,
             vars_file=vars_file,
-            ignore_file=Path("/none"),
+            private_file=Path("/none"),
+            ignore_files=[],
             apps_dir=None,
         )
 
@@ -404,3 +419,94 @@ def test_optional_packages_are_neither_missing_nor_unlisted(
 
     assert "formula:jq" not in result["unlisted"]
     assert "formula:nope" not in result["missing"]
+
+
+# Made-up names: real private ones must never be in this repository.
+PRIVATE: Final[str] = """# comment
+tap "someone/tools"
+brew "jq"
+cask 'made-up-app', args: { appdir: "~/Applications" }
+"""
+
+
+@pytest.fixture
+def private_list(private_file: Path, brew: FakeBrew) -> None:
+    private_file.parent.mkdir()
+    private_file.write_text(PRIVATE)
+    brew.casks.append(cask("made-up-app"))
+
+
+@pytest.mark.usefixtures("private_list")
+def test_private_names_count_as_listed(
+    run: Callable[..., int], capsys: pytest.CaptureFixture[str]
+) -> None:
+    run("--json")
+
+    data = json.loads(capsys.readouterr().out)
+    assert "jq" not in [f["name"] for f in data["unlisted"]]
+    missing = {f["name"]: f["note"] for f in data["missing"]}
+    assert missing["made-up-app"] == "private list"
+
+
+def test_add_private_leaves_the_repository_list_alone(
+    run: Callable[..., int], private_file: Path, vars_file: Path, brew: FakeBrew
+) -> None:
+    brew.casks.append(cask("made-up", full_token="someone/tools/made-up"))
+    brew.installed.add("someone/tools/made-up")
+
+    run("--add-private", "jq", "someone/tools/made-up")
+
+    assert private_file.read_text() == (
+        'brew "jq"\ncask "someone/tools/made-up", trusted: true\n'
+    )
+    assert vars_file.read_text() == VARS
+
+
+def test_add_private_keeps_what_is_there(
+    run: Callable[..., int], private_file: Path
+) -> None:
+    private_file.parent.mkdir()
+    private_file.write_text('brew "made-up"')
+
+    run("--add-private", "zoom")
+
+    assert private_file.read_text() == 'brew "made-up"\ncask "zoom"\n'
+
+
+@pytest.mark.parametrize(
+    ("option", "written", "untouched"),
+    [
+        ("--ignore", "ignore", "ignore.local"),
+        ("--only-here", "ignore.local", "ignore"),
+    ],
+)
+def test_the_two_kinds_of_no(
+    run: Callable[..., int],
+    report: Callable[[], dict],
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    option: str,
+    written: str,
+    untouched: str,
+) -> None:
+    run(option, "zoom")
+    capsys.readouterr()
+
+    assert (tmp_path / "config" / written).read_text() == "cask:zoom\n"
+    assert not (tmp_path / "config" / untouched).exists()
+    assert "cask:zoom" not in report()["unlisted"]
+
+
+@pytest.mark.usefixtures("mac_with_apps")
+def test_an_app_of_a_private_cask_is_marked(
+    run: Callable[..., int], private_file: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    private_file.parent.mkdir()
+    private_file.write_text('cask "rex-app"\n')
+
+    run()
+
+    out = capsys.readouterr().out
+    assert "  Rex.app: cask rex-app (private list)\n" in out
+    assert "  cask rex-app: private list, Rex.app is there, not from Homebrew\n" in out
+    assert run("--add", "rex-app") == 1

@@ -36,7 +36,15 @@ ITEM: Final[re.Pattern[str]] = re.compile(r"  - ([\w@.+/-]+)\s*(?:#.*)?")
 REPO: Final[Path] = Path(__file__).resolve().parent.parent
 VARS_FILE: Final[Path] = REPO / "roles/common/vars/main.yml"
 SETTINGS_FILE: Final[Path] = REPO / "roles/common/vars/osx.yml"
-IGNORE_FILE: Final[Path] = Path.home() / ".config/macos-provisioning/ignore"
+# Outside this repository. The dotfiles may carry the first two to the other Mac.
+CONFIG_DIR: Final[Path] = Path.home() / ".config/macos-provisioning"
+IGNORE_FILE: Final[Path] = CONFIG_DIR / "ignore"
+PRIVATE_FILE: Final[Path] = CONFIG_DIR / "Brewfile.private"
+LOCAL_IGNORE_FILE: Final[Path] = CONFIG_DIR / "ignore.local"
+BREWFILE_WORDS: Final[dict[str, str]] = {"formula": "brew", "cask": "cask"}
+BREWFILE_ENTRY: Final[re.Pattern[str]] = re.compile(
+    r"""\s*(brew|cask)\s+["']([\w@.+/-]+)["']"""
+)
 APPS_DIR: Final[Path] = Path("/Applications")
 # The list Homebrew itself installs from; `brew info` cannot dump every cask.
 CASK_API: Final[str] = "https://formulae.brew.sh/api/cask.json"
@@ -187,9 +195,11 @@ def casks_for(*, app: App, casks: list[dict]) -> list[dict]:
     return [c for c in matches if "@" not in c["token"]] or matches
 
 
-def describe_cask(*, cask: dict, listed: list[str]) -> str:
+def describe_cask(*, cask: dict, listed: list[str], private: list[str]) -> str:
     if cask.get("disabled"):
         return f"{cask['token']} (disabled)"
+    if cask["token"] in private:
+        return f"{cask['token']} (private list)"
     if cask["token"] in listed:
         return f"{cask['token']} (listed)"
     return cask["token"]
@@ -213,6 +223,7 @@ def compare_apps(
     casks: Casks,
     receipt: Receipt,
     listed: list[str],
+    private: list[str],
 ) -> tuple[list[Finding], dict[str, str]]:
     """Apps Homebrew did not install, and the listed casks they stand in for."""
     claims = [claim_of(cask) for cask in installed]
@@ -229,10 +240,14 @@ def compare_apps(
     findings, stand_ins = [], {}
     for app in by_hand:
         matches = casks_for(app=app, casks=catalog)
-        names = ", ".join(describe_cask(cask=c, listed=listed) for c in matches)
+        names = ", ".join(
+            describe_cask(cask=c, listed=listed, private=private) for c in matches
+        )
         note = f"cask {names}" if names else None
         findings.append(Finding("app", app.name, note, "ok"))
-        stand_ins |= {c["token"]: app.name for c in matches if c["token"] in listed}
+        stand_ins |= {
+            c["token"]: app.name for c in matches if c["token"] in [*listed, *private]
+        }
     return findings, stand_ins
 
 
@@ -345,6 +360,31 @@ def read_ignored(path: Path) -> set[tuple[str, str]]:
     return ignored
 
 
+def read_private(path: Path) -> dict[str, list[str]]:
+    """The formulae and casks of the private Brewfile, if there is one."""
+    text = path.read_text() if path.exists() else ""
+    entries = [m for line in text.splitlines() if (m := BREWFILE_ENTRY.match(line))]
+    return {
+        kind: [m[2] for m in entries if m[1] == word]
+        for kind, word in BREWFILE_WORDS.items()
+    }
+
+
+def private_line(finding: Finding) -> str:
+    # A third-party name installs only once trusted; listing it is that decision.
+    trusted = ", trusted: true" if "/" in finding.name else ""
+    return f'{BREWFILE_WORDS[finding.kind]} "{finding.name}"{trusted}\n'
+
+
+def mark_private(*, findings: list[Finding], private: dict) -> list[Finding]:
+    return [
+        replace(f, note=f"private list, {f.note}" if f.note else "private list")
+        if f.name in private.get(f.kind, [])
+        else f
+        for f in findings
+    ]
+
+
 def describe(package: Package) -> str | None:
     if package.tap is None:
         return "no longer in Homebrew"
@@ -400,7 +440,8 @@ def compare(
     casks: Casks,
     receipt: Receipt,
     vars_file: Path,
-    ignore_file: Path,
+    private_file: Path,
+    ignore_files: list[Path],
     apps_dir: Path | None,
 ) -> Report:
     """Compare the lists with this Mac; `apps_dir=None` skips the apps."""
@@ -408,14 +449,16 @@ def compare(
     listed = read_lists(text)
     # Optional packages may be installed or not.
     optional = parse_lists(text).get(OPTIONAL_KEY, [])
-    ignored = read_ignored(ignore_file)
+    private = read_private(private_file)
+    ignored = set().union(*map(read_ignored, ignore_files))
     data = json.loads(brew("info", "--json=v2", "--installed"))
     installed = parse_packages(data)
     # A plain `brew info --installed` also reports dependencies.
     requested = set(brew("leaves", "--installed-on-request").split())
 
     unlisted, missing, stale = [], [], []
-    for kind, names in listed.items():
+    for kind, public in listed.items():
+        names = [*public, *private[kind]]
         have = [p for p in installed if p.kind == kind]
         unlisted += [
             Finding(kind, p.name, describe(p), status_of(p))
@@ -442,6 +485,7 @@ def compare(
         casks=casks,
         receipt=receipt,
         listed=listed["cask"],
+        private=private["cask"],
     )
     missing = [
         replace(f, note=f"{stand_ins[f.name]} is there, not from Homebrew")
@@ -449,6 +493,8 @@ def compare(
         else f
         for f in missing
     ]
+    missing = mark_private(findings=missing, private=private)
+    stale = mark_private(findings=stale, private=private)
     store = [Finding("app", a.name, None, "ok") for a in apps if a.from_app_store]
 
     def keep(findings: list[Finding]) -> list[Finding]:
@@ -549,7 +595,7 @@ def casks_of_apps(apps: list[Finding]) -> list[Finding]:
     for app in apps:
         for entry in app.note.removeprefix("cask ").split(", ") if app.note else []:
             token, _, mark = entry.partition(" ")
-            if mark != "(listed)":
+            if mark not in ("(listed)", "(private list)"):
                 status = "disabled" if mark == "(disabled)" else "ok"
                 findings.append(Finding("cask", token, None, status))
     return findings
@@ -580,6 +626,21 @@ def add(
         if finding.kind in LIST_KEYS:
             text = insert_sorted(text=text, kind=finding.kind, name=finding.name)
     vars_file.write_text(text)
+    return chosen
+
+
+def add_private(
+    *, values: list[str], report: Report, private_file: Path
+) -> list[Finding]:
+    addable = [*report.unlisted, *casks_of_apps(report.apps)]
+    chosen = [pick(value=value, findings=addable) for value in values]
+    if broken := [f.name for f in chosen if f.status in ("gone", "disabled")]:
+        raise ValueError(f"Homebrew cannot install: {', '.join(broken)}")
+    text = private_file.read_text() if private_file.exists() else ""
+    if text and not text.endswith("\n"):
+        text += "\n"
+    private_file.parent.mkdir(parents=True, exist_ok=True)
+    private_file.write_text(text + "".join(map(private_line, chosen)))
     return chosen
 
 
@@ -623,7 +684,19 @@ def main(
         "--add", nargs="+", metavar="NAME", help="put reported names into the lists"
     )
     action.add_argument(
-        "--ignore", nargs="+", metavar="NAME", help="stop reporting names on this Mac"
+        "--add-private",
+        nargs="+",
+        metavar="NAME",
+        help="put packages into the private Brewfile, outside this repository",
+    )
+    action.add_argument(
+        "--ignore", nargs="+", metavar="NAME", help="no: stop reporting these names"
+    )
+    action.add_argument(
+        "--only-here",
+        nargs="+",
+        metavar="NAME",
+        help="stop reporting names that only this Mac should have",
     )
     action.add_argument(
         "--record",
@@ -633,6 +706,8 @@ def main(
     parser.add_argument("--vars-file", type=Path, default=VARS_FILE)
     parser.add_argument("--settings-file", type=Path, default=SETTINGS_FILE)
     parser.add_argument("--ignore-file", type=Path, default=IGNORE_FILE)
+    parser.add_argument("--local-ignore-file", type=Path, default=LOCAL_IGNORE_FILE)
+    parser.add_argument("--private-file", type=Path, default=PRIVATE_FILE)
     parser.add_argument("--apps-dir", type=Path, default=APPS_DIR)
     args = parser.parse_args(argv)
 
@@ -655,7 +730,8 @@ def main(
         casks=casks,
         receipt=receipt,
         vars_file=args.vars_file,
-        ignore_file=args.ignore_file,
+        private_file=args.private_file,
+        ignore_files=[args.ignore_file, args.local_ignore_file],
         # `--check` is about the lists only, so it needs no download.
         apps_dir=None if args.check else args.apps_dir,
     )
@@ -670,9 +746,17 @@ def main(
             )
             for f in chosen:
                 print(f"added {f.kind} {f.name}")
-        elif args.ignore:
+        elif args.add_private:
+            chosen = add_private(
+                values=args.add_private, report=report, private_file=args.private_file
+            )
+            for f in chosen:
+                print(f"added {f.kind} {f.name} to {args.private_file}")
+        elif args.ignore or args.only_here:
             chosen = ignore(
-                values=args.ignore, report=report, ignore_file=args.ignore_file
+                values=args.ignore or args.only_here,
+                report=report,
+                ignore_file=args.ignore_file if args.ignore else args.local_ignore_file,
             )
             for f in chosen:
                 print(f"ignored {f.kind} {f.name}")

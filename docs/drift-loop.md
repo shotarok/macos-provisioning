@@ -11,7 +11,11 @@ The owner decides. They read on a phone, so be short.
 - Install, remove or upgrade a package.
 - Run the playbook, not even with `--check`.
 - Change macOS settings or dotfiles.
-- Put a package name in a file, commit, branch or pull request before the owner agreed to that name. This repository is public.
+- Put a package name in a file, commit, branch or pull request before the owner agreed to that name for the public
+  list. This repository is public.
+- Copy a name from the private list, or one the owner answered "private", "only this Mac" or "no", into anything that
+  leaves this Mac: a file of the checkout, a commit, a pull request, a CI log. A report line that says `private list`
+  holds such a name.
 - Put anything about this Mac (host name, paths, addresses) in the repository or a pull request.
 - Merge, or open a pull request that is not a draft.
 
@@ -34,11 +38,16 @@ The owner decides. They read on a phone, so be short.
    - `unmanaged`: a well-known setting changed here that the playbook does not set.
 6. Run `gh workflow list --all` and `gh run list --workflow ansible-playbook.yml --event schedule --limit 1`.
    Report if the workflow is not `active` or its last monthly run failed.
-7. Ask once: one numbered list, each line with the name, what it is, and your recommendation. Ask only what you cannot settle.
+7. Ask once: one numbered list, each line with the name, what it is, and your recommendation. The answers are
+   "public", "private", "only this Mac" or "no" (settings have no private list). Ask only what you cannot settle.
    Nothing to ask: say so in one line and stop. Record the answers, so that you never ask twice:
-   - "no" or "only this Mac": `uv run --locked scripts/drift.py --ignore NAME` (a file outside the repository).
-     For a setting, `NAME` is `setting:KEY` or `hotkey:NUMBER`.
-   - "yes": `uv run --locked scripts/drift.py --add NAME` in your worktree. Make renames and removals by hand, and keep the lists sorted.
+   - "public": `uv run --locked scripts/drift.py --add NAME` in your worktree. Make renames and removals by hand,
+     and keep the lists sorted.
+   - "private" (packages and apps only): `uv run --locked scripts/drift.py --add-private NAME`. It writes to
+     `~/.config/macos-provisioning/`, not to the worktree. Remind the owner to save the file to their dotfiles.
+   - "only this Mac": `uv run --locked scripts/drift.py --only-here NAME`.
+   - "no": `uv run --locked scripts/drift.py --ignore NAME`.
+   - In these commands a setting is `setting:KEY` or `hotkey:NUMBER`.
    - "later" or no answer: change nothing.
 8. If something changed, run `./test-local.sh` in the worktree. It installs inside a throwaway VM, not on this Mac.
    Exit 1: fix the change or report it. Exit 2 or 3: skip it and say so.

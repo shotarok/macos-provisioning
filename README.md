@@ -5,7 +5,8 @@
 
 Sets up shotarok's Macs (Apple silicon, macOS 27):
 
-- Homebrew formulae and casks: [`roles/common/vars/main.yml`](roles/common/vars/main.yml)
+- Homebrew formulae and casks: [`roles/common/vars/main.yml`](roles/common/vars/main.yml), plus a
+  [private list](#private-package-list) if there is one
 - macOS settings (Dock, keyboard and shortcuts, mouse, trackpad, Finder, appearance): [`osx.yml`](roles/common/vars/osx.yml)
 - global git settings and gitignore, `~/.tmux.conf`
 
@@ -69,7 +70,7 @@ $ uv run --locked ansible-playbook -i hosts localhost.yml --check --diff
 
 ### Run a part
 
-Tags: `brew`, `cask`, `gitconfig`, `dotfiles`, and `osx_defaults` or a part of it: `dock`, `keyrepeat`, `mouse`,
+Tags: `brew`, `cask`, `private`, `gitconfig`, `dotfiles`, and `osx_defaults` or a part of it: `dock`, `keyrepeat`, `mouse`,
 `finder`, `system`, `hotkeys`.
 
 ```console
@@ -94,11 +95,13 @@ after a power failure. `-K` asks for your password.
 ### Bring hand-installed things into the playbook
 
 ```console
-$ uv run --locked scripts/drift.py                   # compare the lists with this Mac
-$ uv run --locked scripts/drift.py --json            # the same, for scripts
-$ uv run --locked scripts/drift.py --add ripgrep     # add to the vars file, sorted
-$ uv run --locked scripts/drift.py --ignore ripgrep  # or stop reporting it on this Mac
-$ uv run --locked scripts/drift.py --record          # what did that System Settings change store?
+$ uv run --locked scripts/drift.py                        # compare the lists with this Mac
+$ uv run --locked scripts/drift.py --json                 # the same, for scripts
+$ uv run --locked scripts/drift.py --add ripgrep          # add to the vars file, sorted
+$ uv run --locked scripts/drift.py --add-private ripgrep  # or to the private list
+$ uv run --locked scripts/drift.py --only-here ripgrep    # or keep it on this Mac only
+$ uv run --locked scripts/drift.py --ignore ripgrep       # or no: stop reporting it
+$ uv run --locked scripts/drift.py --record               # what did that System Settings change store?
 ```
 
 It reports:
@@ -115,8 +118,24 @@ It reports:
 changed. The snapshots stay in memory. A value that looks like a path, an address or a sentence is never printed or
 added. This repository is public, so read a line before adding it: a domain name can name an app.
 
-It changes nothing on the Mac; to look apps up it downloads Homebrew's public cask list. Ignored names stay outside this repository, in `~/.config/macos-provisioning/ignore`.
+It changes nothing on the Mac; to look apps up it downloads Homebrew's public cask list. Ignored and private names
+stay outside this repository.
 [`docs/drift-loop.md`](docs/drift-loop.md) is a prompt for an agent that does this every week.
+
+### Private package list
+
+Names that should not be public go in `~/.config/macos-provisioning/Brewfile.private`, a
+[Brewfile](https://docs.brew.sh/Brew-Bundle-and-Brewfile). The playbook installs it when it exists and never
+upgrades. This repository knows only the path.
+
+| File in `~/.config/macos-provisioning/` | Holds | Carried to the other Mac by dotfiles |
+| --- | --- | --- |
+| `Brewfile.private` | private packages | yes |
+| `ignore` | "no" answers (`--ignore`) | yes |
+| `ignore.local` | "only this Mac" answers (`--only-here`) | never |
+
+On a fresh Mac the dotfiles come after the first run, so run the playbook once more (`--tags private`) once they are
+there.
 
 ## Testing
 
