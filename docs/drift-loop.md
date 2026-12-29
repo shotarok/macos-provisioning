@@ -37,7 +37,8 @@ The owner decides. They read on a phone, so be short.
      has probably not run here since it was listed, so say that instead of asking.
    - `unmanaged`: a well-known setting changed here that the playbook does not set.
 6. Run `gh workflow list --all` and `gh run list --workflow ansible-playbook.yml --event schedule --limit 1`.
-   Report if the workflow is not `active` or its last weekly run failed.
+   Report if the workflow is not `active` or its last weekly run failed. Report a `cancelled` one too: usually no
+   macOS runner took a job, and the run's page says what was not tested.
 7. Ask once: one numbered list, each line with the name, what it is, and your recommendation. The answers are
    "public", "private", "only this Mac" or "no" (settings have no private list). Ask only what you cannot settle.
    Nothing to ask: say so in one line and stop. Record the answers, so that you never ask twice:

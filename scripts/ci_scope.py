@@ -83,8 +83,12 @@ def added_packages(*, before: dict, after: dict) -> dict[str, list[str]] | None:
     changed = {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
     if changed - PACKAGE_TAGS.keys() - UNTESTED_KEYS:
         return None
+    # The playbook loops over each list, so one that is gone or null breaks it.
+    lists = changed & PACKAGE_TAGS.keys()
+    if not all(isinstance(after.get(key), list) for key in lists):
+        return None
     added = {
-        key: [name for name in after.get(key) or [] if name not in before.get(key, [])]
+        key: [name for name in after[key] if name not in before.get(key, [])]
         for key in PACKAGE_TAGS
         if key in changed
     }
