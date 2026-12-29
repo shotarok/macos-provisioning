@@ -3,7 +3,7 @@ name: Run ansible-playbook on macOS
 on:
   pull_request:
   schedule:
-    - cron: '0 18 1 * *' # Run at 6 pm UTC / 10 am PT on 1st every month
+    - cron: '0 18 * * 1' # Mondays at 6 pm UTC / 10 am PT
   workflow_dispatch:
 
 permissions:
@@ -14,17 +14,51 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A pull request tests only the parts it changes. Every other event tests everything.
+  scope:
+    name: Choose what to test
+    runs-on: ubuntu-latest
+    outputs:
+      full: ${{ steps.scope.outputs.full }}
+      tags: ${{ steps.scope.outputs.tags }}
+      extra_vars: ${{ steps.scope.outputs.extra_vars }}
+      runners: ${{ steps.scope.outputs.runners }}
+    steps:
+      - name: Check out the codebase
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2 # the merge commit and its parents
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Choose the tags
+        id: scope
+        shell: bash
+        run: |
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            uv run --locked scripts/ci_scope.py 'HEAD^1'
+          else
+            printf '%s\n' full=true tags=all 'extra_vars={}' 'runners=["macos-latest", "xcode-27"]'
+          fi | tee -a "$GITHUB_OUTPUT"
+
   integration:
     name: Integration Test
+    needs: scope
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    env:
+      TAGS: ${{ needs.scope.outputs.tags }}
+      EXTRA_VARS: ${{ needs.scope.outputs.extra_vars }}
 
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - macos-latest
-          - xcode-27 # macOS 27, until macos-latest moves to it
+        # xcode-27 is macOS 27, until macos-latest moves to it.
+        os: ${{ fromJSON(needs.scope.outputs.runners) }}
 
     steps:
       - name: Check out the codebase
@@ -43,7 +77,11 @@ jobs:
         shell: bash
         run: |
           listed() {
-            uv run --locked python -c 'import sys, yaml; print(*yaml.safe_load(open("roles/common/vars/main.yml"))[sys.argv[1]], sep="\n")' "$1" | sort
+            uv run --locked python -c '
+          import json, os, sys, yaml
+          full = yaml.safe_load(open("roles/common/vars/main.yml")) if os.environ["TAGS"] == "all" else {}
+          print(*(full | json.loads(os.environ["EXTRA_VARS"])).get(sys.argv[1], []), sep="\n")
+          ' "$1" | sort
           }
           sudo rm -rf /Applications/Firefox.app "/Applications/Google Chrome.app"
           comm -12 <(listed common_homebrew_packages) <(brew list --formula -1 | sort) | { grep -vx uv || true; } |
@@ -55,26 +93,27 @@ jobs:
         run: uv run --locked ansible-playbook -i hosts localhost.yml --syntax-check
 
       - name: Dry run on the fresh Mac
-        run: uv run --locked ansible-playbook -i hosts localhost.yml --check --diff
+        run: uv run --locked ansible-playbook -i hosts localhost.yml --tags "$TAGS" -e "$EXTRA_VARS" --check --diff
 
       - name: Execute the playbook
-        run: uv run --locked ansible-playbook -i hosts -vv localhost.yml
+        run: uv run --locked ansible-playbook -i hosts -vv localhost.yml --tags "$TAGS" -e "$EXTRA_VARS"
         env:
           ANSIBLE_FORCE_COLOR: '1'
 
       - name: A second run changes nothing
         shell: bash
         run: |
-          uv run --locked ansible-playbook -i hosts localhost.yml | tee "$RUNNER_TEMP/second.log"
+          uv run --locked ansible-playbook -i hosts localhost.yml --tags "$TAGS" -e "$EXTRA_VARS" | tee "$RUNNER_TEMP/second.log"
           grep -E '^localhost .* changed=0 +unreachable=0 +failed=0 ' "$RUNNER_TEMP/second.log"
 
       - name: A dry run reports no drift
         shell: bash
         run: |
-          uv run --locked ansible-playbook -i hosts localhost.yml --check --diff | tee "$RUNNER_TEMP/check.log"
+          uv run --locked ansible-playbook -i hosts localhost.yml --tags "$TAGS" -e "$EXTRA_VARS" --check --diff | tee "$RUNNER_TEMP/check.log"
           grep -E '^localhost .* changed=0 +unreachable=0 +failed=0 ' "$RUNNER_TEMP/check.log"
 
       - name: The drift command finds nothing missing or broken
+        if: needs.scope.outputs.full == 'true'
         run: uv run --locked scripts/drift.py --check
 
   # GitHub disables scheduled workflows after 60 days without repository activity.
