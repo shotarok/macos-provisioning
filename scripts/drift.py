@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Compare the playbook's Homebrew lists with this Mac. Never installs anything."""
+"""Compare the playbook's packages and macOS settings with this Mac.
+
+Never installs anything or changes a setting.
+"""
 
 from __future__ import annotations
 
@@ -18,6 +21,10 @@ from pathlib import Path
 from typing import Final
 from xml.parsers.expat import ExpatError
 
+import osx_record
+import osx_settings
+from osx_settings import Change, Export
+
 LIST_KEYS: Final[dict[str, str]] = {
     "formula": "common_homebrew_packages",
     "cask": "common_homebrew_cask_packages",
@@ -28,7 +35,16 @@ NOT_FOUND_ERRORS: Final[tuple[str, ...]] = ("No available", "is unavailable")
 ITEM: Final[re.Pattern[str]] = re.compile(r"  - ([\w@.+/-]+)\s*(?:#.*)?")
 REPO: Final[Path] = Path(__file__).resolve().parent.parent
 VARS_FILE: Final[Path] = REPO / "roles/common/vars/main.yml"
-IGNORE_FILE: Final[Path] = Path.home() / ".config/macos-provisioning/ignore"
+SETTINGS_FILE: Final[Path] = REPO / "roles/common/vars/osx.yml"
+# Outside this repository. The dotfiles may carry the first two to the other Mac.
+CONFIG_DIR: Final[Path] = Path.home() / ".config/macos-provisioning"
+IGNORE_FILE: Final[Path] = CONFIG_DIR / "ignore"
+PRIVATE_FILE: Final[Path] = CONFIG_DIR / "Brewfile.private"
+LOCAL_IGNORE_FILE: Final[Path] = CONFIG_DIR / "ignore.local"
+BREWFILE_WORDS: Final[dict[str, str]] = {"formula": "brew", "cask": "cask"}
+BREWFILE_ENTRY: Final[re.Pattern[str]] = re.compile(
+    r"""\s*(brew|cask)\s+["']([\w@.+/-]+)["']"""
+)
 APPS_DIR: Final[Path] = Path("/Applications")
 # The list Homebrew itself installs from; `brew info` cannot dump every cask.
 CASK_API: Final[str] = "https://formulae.brew.sh/api/cask.json"
@@ -67,6 +83,8 @@ class Report:
     stale: list[Finding]
     apps: list[Finding]
     app_store: list[Finding]
+    differs: list[Finding]
+    unmanaged: list[Finding]
     ignored: int
 
 
@@ -177,9 +195,11 @@ def casks_for(*, app: App, casks: list[dict]) -> list[dict]:
     return [c for c in matches if "@" not in c["token"]] or matches
 
 
-def describe_cask(*, cask: dict, listed: list[str]) -> str:
+def describe_cask(*, cask: dict, listed: list[str], private: list[str]) -> str:
     if cask.get("disabled"):
         return f"{cask['token']} (disabled)"
+    if cask["token"] in private:
+        return f"{cask['token']} (private list)"
     if cask["token"] in listed:
         return f"{cask['token']} (listed)"
     return cask["token"]
@@ -203,6 +223,7 @@ def compare_apps(
     casks: Casks,
     receipt: Receipt,
     listed: list[str],
+    private: list[str],
 ) -> tuple[list[Finding], dict[str, str]]:
     """Apps Homebrew did not install, and the listed casks they stand in for."""
     claims = [claim_of(cask) for cask in installed]
@@ -219,10 +240,14 @@ def compare_apps(
     findings, stand_ins = [], {}
     for app in by_hand:
         matches = casks_for(app=app, casks=catalog)
-        names = ", ".join(describe_cask(cask=c, listed=listed) for c in matches)
+        names = ", ".join(
+            describe_cask(cask=c, listed=listed, private=private) for c in matches
+        )
         note = f"cask {names}" if names else None
         findings.append(Finding("app", app.name, note, "ok"))
-        stand_ins |= {c["token"]: app.name for c in matches if c["token"] in listed}
+        stand_ins |= {
+            c["token"]: app.name for c in matches if c["token"] in [*listed, *private]
+        }
     return findings, stand_ins
 
 
@@ -335,6 +360,31 @@ def read_ignored(path: Path) -> set[tuple[str, str]]:
     return ignored
 
 
+def read_private(path: Path) -> dict[str, list[str]]:
+    """The formulae and casks of the private Brewfile, if there is one."""
+    text = path.read_text() if path.exists() else ""
+    entries = [m for line in text.splitlines() if (m := BREWFILE_ENTRY.match(line))]
+    return {
+        kind: [m[2] for m in entries if m[1] == word]
+        for kind, word in BREWFILE_WORDS.items()
+    }
+
+
+def private_line(finding: Finding) -> str:
+    # A third-party name installs only once trusted; listing it is that decision.
+    trusted = ", trusted: true" if "/" in finding.name else ""
+    return f'{BREWFILE_WORDS[finding.kind]} "{finding.name}"{trusted}\n'
+
+
+def mark_private(*, findings: list[Finding], private: dict) -> list[Finding]:
+    return [
+        replace(f, note=f"private list, {f.note}" if f.note else "private list")
+        if f.name in private.get(f.kind, [])
+        else f
+        for f in findings
+    ]
+
+
 def describe(package: Package) -> str | None:
     if package.tap is None:
         return "no longer in Homebrew"
@@ -366,13 +416,32 @@ def find_stale(*, kind: str, name: str, package: Package | None) -> Finding | No
     return None
 
 
+def setting_findings(changes: list[Change]) -> list[Finding]:
+    """One finding per key, however many domains hold it."""
+    notes: dict[tuple[str, str], dict[str, None]] = {}
+    for change in changes:
+        note = change.note
+        if change.kind == "hotkey" and (
+            label := osx_settings.SHORTCUTS.get(int(change.key))
+        ):
+            note = f"{label}, {note}"
+        notes.setdefault((change.kind, change.key), {})[note] = None
+    return [
+        Finding(kind, name, "; ".join(found), "ok")
+        for (kind, name), found in notes.items()
+    ]
+
+
 def compare(
     *,
+    differs: list[Change],
+    unmanaged: list[Change],
     brew: Brew,
     casks: Casks,
     receipt: Receipt,
     vars_file: Path,
-    ignore_file: Path,
+    private_file: Path,
+    ignore_files: list[Path],
     apps_dir: Path | None,
 ) -> Report:
     """Compare the lists with this Mac; `apps_dir=None` skips the apps."""
@@ -380,14 +449,16 @@ def compare(
     listed = read_lists(text)
     # Optional packages may be installed or not.
     optional = parse_lists(text).get(OPTIONAL_KEY, [])
-    ignored = read_ignored(ignore_file)
+    private = read_private(private_file)
+    ignored = set().union(*map(read_ignored, ignore_files))
     data = json.loads(brew("info", "--json=v2", "--installed"))
     installed = parse_packages(data)
     # A plain `brew info --installed` also reports dependencies.
     requested = set(brew("leaves", "--installed-on-request").split())
 
     unlisted, missing, stale = [], [], []
-    for kind, names in listed.items():
+    for kind, public in listed.items():
+        names = [*public, *private[kind]]
         have = [p for p in installed if p.kind == kind]
         unlisted += [
             Finding(kind, p.name, describe(p), status_of(p))
@@ -414,6 +485,7 @@ def compare(
         casks=casks,
         receipt=receipt,
         listed=listed["cask"],
+        private=private["cask"],
     )
     missing = [
         replace(f, note=f"{stand_ins[f.name]} is there, not from Homebrew")
@@ -421,6 +493,8 @@ def compare(
         else f
         for f in missing
     ]
+    missing = mark_private(findings=missing, private=private)
+    stale = mark_private(findings=stale, private=private)
     store = [Finding("app", a.name, None, "ok") for a in apps if a.from_app_store]
 
     def keep(findings: list[Finding]) -> list[Finding]:
@@ -439,19 +513,17 @@ def compare(
         ),
         key=lambda f: (f.kind, f.name),
     )
-    kept_apps, kept_store = keep(by_hand), keep(store)
-    hidden = sum(map(len, (unlisted, missing, stale, by_hand, store)))
-    shown = sum(
-        map(len, (kept_unlisted, kept_missing, kept_stale, kept_apps, kept_store))
-    )
-    return Report(
+    settings = [setting_findings(differs), setting_findings(unmanaged)]
+    kept = [
         kept_unlisted,
         kept_missing,
         kept_stale,
-        kept_apps,
-        kept_store,
-        hidden - shown,
-    )
+        keep(by_hand),
+        keep(store),
+        *map(keep, settings),
+    ]
+    found = [unlisted, missing, stale, by_hand, store, *settings]
+    return Report(*kept, ignored=sum(map(len, found)) - sum(map(len, kept)))
 
 
 def format_report(report: Report) -> str:
@@ -478,6 +550,16 @@ def format_report(report: Report) -> str:
     if report.app_store:
         lines.append(f"App Store apps ({len(report.app_store)})")
         lines.append(f"  {', '.join(f.name for f in report.app_store)}")
+    for title, findings in (
+        ("Settings that differ, list -> this Mac", report.differs),
+        ("Settings changed here, not listed, fresh Mac -> this Mac", report.unmanaged),
+    ):
+        if findings:
+            lines.append(f"{title} ({len(findings)})")
+            lines += [
+                f"  {'hotkey:' if f.kind == 'hotkey' else ''}{f.name}: {f.note}"
+                for f in findings
+            ]
     if not lines:
         lines.append("Nothing to do.")
     if report.ignored:
@@ -487,7 +569,8 @@ def format_report(report: Report) -> str:
 
 def problems(report: Report) -> list[Finding]:
     """What a finished playbook run must not leave behind."""
-    return [*report.missing, *(f for f in report.stale if f.status != "deprecated")]
+    stale = [f for f in report.stale if f.status != "deprecated"]
+    return [*report.missing, *stale, *report.differs]
 
 
 def pick(*, value: str, findings: list[Finding]) -> Finding:
@@ -501,7 +584,8 @@ def pick(*, value: str, findings: list[Finding]) -> Finding:
     if not matches:
         raise ValueError(f"{value} is not in the report")
     if len(matches) > 1:
-        raise ValueError(f"{value} is ambiguous: use formula:{name} or cask:{name}")
+        choices = " or ".join(f"{found}:{name}" for found, _ in matches)
+        raise ValueError(f"{value} is ambiguous: use {choices}")
     return next(iter(matches.values()))
 
 
@@ -511,21 +595,52 @@ def casks_of_apps(apps: list[Finding]) -> list[Finding]:
     for app in apps:
         for entry in app.note.removeprefix("cask ").split(", ") if app.note else []:
             token, _, mark = entry.partition(" ")
-            if mark != "(listed)":
+            if mark not in ("(listed)", "(private list)"):
                 status = "disabled" if mark == "(disabled)" else "ok"
                 findings.append(Finding("cask", token, None, status))
     return findings
 
 
-def add(*, values: list[str], report: Report, vars_file: Path) -> list[Finding]:
+def add(
+    *,
+    values: list[str],
+    report: Report,
+    changes: list[Change],
+    vars_file: Path,
+    settings_file: Path,
+) -> list[Finding]:
+    addable = [
+        *report.unlisted,
+        *casks_of_apps(report.apps),
+        *report.differs,
+        *report.unmanaged,
+    ]
+    chosen = [pick(value=value, findings=addable) for value in values]
+    if broken := [f.name for f in chosen if f.status in ("gone", "disabled")]:
+        raise ValueError(f"Homebrew cannot install: {', '.join(broken)}")
+    names = {(f.kind, f.name) for f in chosen}
+    if wanted := [c for c in changes if (c.kind, c.key) in names]:
+        osx_settings.write(path=settings_file, changes=wanted)
+    text = vars_file.read_text()
+    for finding in chosen:
+        if finding.kind in LIST_KEYS:
+            text = insert_sorted(text=text, kind=finding.kind, name=finding.name)
+    vars_file.write_text(text)
+    return chosen
+
+
+def add_private(
+    *, values: list[str], report: Report, private_file: Path
+) -> list[Finding]:
     addable = [*report.unlisted, *casks_of_apps(report.apps)]
     chosen = [pick(value=value, findings=addable) for value in values]
     if broken := [f.name for f in chosen if f.status in ("gone", "disabled")]:
         raise ValueError(f"Homebrew cannot install: {', '.join(broken)}")
-    text = vars_file.read_text()
-    for finding in chosen:
-        text = insert_sorted(text=text, kind=finding.kind, name=finding.name)
-    vars_file.write_text(text)
+    text = private_file.read_text() if private_file.exists() else ""
+    if text and not text.endswith("\n"):
+        text += "\n"
+    private_file.parent.mkdir(parents=True, exist_ok=True)
+    private_file.write_text(text + "".join(map(private_line, chosen)))
     return chosen
 
 
@@ -537,6 +652,8 @@ def ignore(*, values: list[str], report: Report, ignore_file: Path) -> list[Find
         *deprecated,
         *report.apps,
         *report.app_store,
+        *report.differs,
+        *report.unmanaged,
     ]
     chosen = [pick(value=value, findings=findings) for value in values]
     ignore_file.parent.mkdir(parents=True, exist_ok=True)
@@ -545,42 +662,101 @@ def ignore(*, values: list[str], report: Report, ignore_file: Path) -> list[Find
     return chosen
 
 
-def main(argv: Sequence[str], *, brew: Brew, casks: Casks, receipt: Receipt) -> int:
+def main(
+    argv: Sequence[str],
+    *,
+    brew: Brew,
+    casks: Casks,
+    receipt: Receipt,
+    export: Export,
+    domains: osx_record.Domains,
+    ask: Callable[[str], str],
+) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--json", action="store_true", help="print the report as JSON")
     action.add_argument(
         "--check",
         action="store_true",
-        help="print the report; fail if a listed package is missing or broken",
+        help="print the report; fail if this Mac lacks what is listed",
     )
     action.add_argument(
-        "--add", nargs="+", metavar="NAME", help="add unlisted names to the vars file"
+        "--add", nargs="+", metavar="NAME", help="put reported names into the lists"
     )
     action.add_argument(
-        "--ignore", nargs="+", metavar="NAME", help="stop reporting names on this Mac"
+        "--add-private",
+        nargs="+",
+        metavar="NAME",
+        help="put packages into the private Brewfile, outside this repository",
+    )
+    action.add_argument(
+        "--ignore", nargs="+", metavar="NAME", help="no: stop reporting these names"
+    )
+    action.add_argument(
+        "--only-here",
+        nargs="+",
+        metavar="NAME",
+        help="stop reporting names that only this Mac should have",
+    )
+    action.add_argument(
+        "--record",
+        action="store_true",
+        help="show what a change in System Settings stores, and offer to add it",
     )
     parser.add_argument("--vars-file", type=Path, default=VARS_FILE)
+    parser.add_argument("--settings-file", type=Path, default=SETTINGS_FILE)
     parser.add_argument("--ignore-file", type=Path, default=IGNORE_FILE)
+    parser.add_argument("--local-ignore-file", type=Path, default=LOCAL_IGNORE_FILE)
+    parser.add_argument("--private-file", type=Path, default=PRIVATE_FILE)
     parser.add_argument("--apps-dir", type=Path, default=APPS_DIR)
     args = parser.parse_args(argv)
 
+    if args.record:
+        try:
+            osx_record.record(
+                export=export, domains=domains, ask=ask, path=args.settings_file
+            )
+        except ValueError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
+        return 0
+
+    differs = osx_settings.differing(path=args.settings_file, export=export)
+    unmanaged = osx_settings.unmanaged(path=args.settings_file, export=export)
     report = compare(
+        differs=differs,
+        unmanaged=unmanaged,
         brew=brew,
         casks=casks,
         receipt=receipt,
         vars_file=args.vars_file,
-        ignore_file=args.ignore_file,
+        private_file=args.private_file,
+        ignore_files=[args.ignore_file, args.local_ignore_file],
         # `--check` is about the lists only, so it needs no download.
         apps_dir=None if args.check else args.apps_dir,
     )
     try:
         if args.add:
-            for f in add(values=args.add, report=report, vars_file=args.vars_file):
+            chosen = add(
+                values=args.add,
+                report=report,
+                changes=[*differs, *unmanaged],
+                vars_file=args.vars_file,
+                settings_file=args.settings_file,
+            )
+            for f in chosen:
                 print(f"added {f.kind} {f.name}")
-        elif args.ignore:
+        elif args.add_private:
+            chosen = add_private(
+                values=args.add_private, report=report, private_file=args.private_file
+            )
+            for f in chosen:
+                print(f"added {f.kind} {f.name} to {args.private_file}")
+        elif args.ignore or args.only_here:
             chosen = ignore(
-                values=args.ignore, report=report, ignore_file=args.ignore_file
+                values=args.ignore or args.only_here,
+                report=report,
+                ignore_file=args.ignore_file if args.ignore else args.local_ignore_file,
             )
             for f in chosen:
                 print(f"ignored {f.kind} {f.name}")
@@ -596,4 +772,14 @@ def main(argv: Sequence[str], *, brew: Brew, casks: Casks, receipt: Receipt) -> 
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:], brew=run_brew, casks=fetch_casks, receipt=run_pkgutil))
+    sys.exit(
+        main(
+            sys.argv[1:],
+            brew=run_brew,
+            casks=fetch_casks,
+            receipt=run_pkgutil,
+            export=osx_settings.run_export,
+            domains=osx_record.run_domains,
+            ask=input,
+        )
+    )

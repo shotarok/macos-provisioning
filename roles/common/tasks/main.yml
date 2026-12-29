@@ -3,6 +3,8 @@
   ansible.builtin.import_tasks: homebrew.yml
 - name: Install homebrew cask packages
   ansible.builtin.import_tasks: homebrew-cask.yml
+- name: Install the private package list
+  ansible.builtin.import_tasks: homebrew-private.yml
 - name: Install Tart
   ansible.builtin.import_tasks: tart.yml
   when: install_tart | default(false) | bool

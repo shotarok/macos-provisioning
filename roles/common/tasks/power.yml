@@ -1,0 +1,18 @@
+# Run with `-e always_on=true -K`: pmset needs sudo.
+- name: Read the power settings
+  ansible.builtin.command: pmset -g custom
+  register: common_power
+  changed_when: false
+  check_mode: false
+
+- name: Stay awake, and start again after a power failure
+  ansible.builtin.command: pmset -c {{ item.key }} {{ item.value }}
+  become: true
+  changed_when: true
+  loop: "{{ {'sleep': 0, 'autorestart': 1, 'networkoversleep': 0} | dict2items }}"
+  vars:
+    listed: 'AC Power:(\n .*)*\n {{ item.key }} +'
+  # pmset leaves out what the hardware does not have.
+  when:
+    - common_power.stdout is search(listed)
+    - common_power.stdout is not search(listed ~ item.value ~ '(?![0-9])')

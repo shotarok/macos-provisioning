@@ -1,0 +1,22 @@
+- name: Look for the private package list
+  ansible.builtin.stat:
+    path: "{{ common_private_brewfile }}"
+  register: common_private_list
+  tags: [brew, cask, private]
+
+- name: See whether the private packages are installed
+  ansible.builtin.command: brew bundle check --no-upgrade --file={{ common_private_brewfile | quote }}
+  register: common_private_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: common_private_list.stat.exists
+  tags: [brew, cask, private]
+
+- name: Install the private packages
+  ansible.builtin.command: brew bundle install --no-upgrade --file={{ common_private_brewfile | quote }}
+  environment:
+    SUDO_ASKPASS: "{{ playbook_dir }}/bin/askpass"
+  changed_when: true
+  when: common_private_list.stat.exists and common_private_check.rc != 0
+  tags: [brew, cask, private]
