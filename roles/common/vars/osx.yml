@@ -20,7 +20,7 @@ common_osx_defaults:
   - {tag: keyrepeat, domain: NSGlobalDomain, key: ApplePressAndHoldEnabled, type: bool, value: false}  # a held key repeats
 
   - {tag: mouse, domain: NSGlobalDomain, key: com.apple.mouse.scaling, type: float, value: 2.5}
-  - {tag: mouse, domain: NSGlobalDomain, key: com.apple.trackpad.scaling, type: float, value: 2.5}
+  - {tag: mouse, domain: NSGlobalDomain, key: com.apple.trackpad.scaling, type: float, value: 5.0}
   - {tag: mouse, domain: NSGlobalDomain, key: com.apple.trackpad.scrolling, type: float, value: 0.4412}
   - {tag: mouse, domain: NSGlobalDomain, key: com.apple.mouse.doubleClickThreshold, type: float, value: 0.8}  # seconds
   - {tag: mouse, domain: NSGlobalDomain, key: AppleEnableMouseSwipeNavigateWithScrolls, type: bool, value: true}  # swipe between pages
