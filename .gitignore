@@ -13,7 +13,6 @@ venv/
 # Ansible
 *.retry
 .ansible/
-ansible.cfg
 
 # IDE
 .idea/

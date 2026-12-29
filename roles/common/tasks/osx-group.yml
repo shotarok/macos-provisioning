@@ -1,0 +1,13 @@
+- name: Set defaults
+  community.general.osx_defaults:
+    host: "{{ item.host | default(omit) }}"
+    domain: "{{ item.domain }}"
+    key: "{{ item.key }}"
+    type: "{{ item.type }}"
+    value: "{{ item.value }}"
+    # System Settings may have stored another type; the list's type wins.
+    check_type: false
+  loop: "{{ common_osx_defaults | selectattr('tag', 'eq', common_osx_tag) }}"
+  loop_control:
+    label: "{{ item.domain }} {{ item.key }} = {{ item.value }}"
+  notify: "{{ 'Refresh ' ~ item.restart if item.restart is defined else [] }}"

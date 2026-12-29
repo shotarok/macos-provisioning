@@ -6,7 +6,7 @@
 Sets up shotarok's Macs (Apple silicon, macOS 27):
 
 - Homebrew formulae and casks: [`roles/common/vars/main.yml`](roles/common/vars/main.yml)
-- macOS settings (hot corners, Dock, keyboard, pointer, Finder): [`osx-defaults.yml`](roles/common/tasks/osx-defaults.yml)
+- macOS settings (Dock, keyboard and shortcuts, mouse, trackpad, Finder, appearance): [`osx.yml`](roles/common/vars/osx.yml)
 - global git settings and gitignore, `~/.tmux.conf`
 
 zsh is not set up here. It comes from my dotfiles repository.
@@ -69,7 +69,8 @@ $ uv run --locked ansible-playbook -i hosts localhost.yml --check --diff
 
 ### Run a part
 
-Tags: `brew`, `cask`, `gitconfig`, `dotfiles`, `osx_defaults`, `dock`, `keyrepeat`, `mouse`, `finder`.
+Tags: `brew`, `cask`, `gitconfig`, `dotfiles`, and `osx_defaults` or a part of it: `dock`, `keyrepeat`, `mouse`,
+`finder`, `system`, `hotkeys`.
 
 ```console
 $ uv run --locked ansible-playbook -i hosts localhost.yml --list-tasks
@@ -78,6 +79,17 @@ $ uv run --locked ansible-playbook -i hosts localhost.yml --tags osx_defaults --
 ```
 
 The last one marks the managed macOS settings that differ on this Mac.
+
+### New settings need a new login
+
+The Dock and the Finder restart by themselves. Log out and in (or restart) for the mouse, trackpad, key repeat,
+keyboard shortcuts, alert volume, appearance and desktop items. Apps that are already open keep the old
+press-and-hold behaviour until they restart.
+
+### A Mac that must stay awake
+
+Power settings are off by default. `-e always_on=true -K` stops system sleep on AC power and restarts the Mac
+after a power failure. `-K` asks for your password.
 
 ### Bring hand-installed things into the playbook
 

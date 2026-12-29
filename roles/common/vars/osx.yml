@@ -1,0 +1,57 @@
+# macOS settings, one per line: scripts/drift.py edits these lines.
+# `restart` names the app to restart; the rest apply to newly started apps or at the next login.
+common_osx_defaults:
+  # Hot corners: 2 Mission Control, 4 Desktop, 10 sleep display, 11 Apps.
+  - {tag: dock, domain: com.apple.dock, key: wvous-br-corner, type: int, value: 4, restart: Dock}
+  - {tag: dock, domain: com.apple.dock, key: wvous-br-modifier, type: int, value: 0, restart: Dock}
+  - {tag: dock, domain: com.apple.dock, key: wvous-bl-corner, type: int, value: 2, restart: Dock}
+  - {tag: dock, domain: com.apple.dock, key: wvous-bl-modifier, type: int, value: 0, restart: Dock}
+  - {tag: dock, domain: com.apple.dock, key: wvous-tl-corner, type: int, value: 10, restart: Dock}
+  - {tag: dock, domain: com.apple.dock, key: wvous-tl-modifier, type: int, value: 0, restart: Dock}
+  - {tag: dock, domain: com.apple.dock, key: wvous-tr-corner, type: int, value: 11, restart: Dock}
+  - {tag: dock, domain: com.apple.dock, key: wvous-tr-modifier, type: int, value: 0, restart: Dock}
+  - {tag: dock, domain: com.apple.dock, key: autohide, type: int, value: 1, restart: Dock}
+  - {tag: dock, domain: com.apple.dock, key: autohide-delay, type: float, value: 0, restart: Dock}  # no wait before it shows
+  - {tag: dock, domain: com.apple.dock, key: tilesize, type: int, value: 49, restart: Dock}
+  - {tag: dock, domain: com.apple.dock, key: show-recents, type: bool, value: false, restart: Dock}
+
+  - {tag: keyrepeat, domain: NSGlobalDomain, key: KeyRepeat, type: int, value: 1}
+  - {tag: keyrepeat, domain: NSGlobalDomain, key: InitialKeyRepeat, type: int, value: 15}
+  - {tag: keyrepeat, domain: NSGlobalDomain, key: ApplePressAndHoldEnabled, type: bool, value: false}  # a held key repeats
+
+  - {tag: mouse, domain: NSGlobalDomain, key: com.apple.mouse.scaling, type: float, value: 2.5}
+  - {tag: mouse, domain: NSGlobalDomain, key: com.apple.trackpad.scaling, type: float, value: 2.5}
+  - {tag: mouse, domain: NSGlobalDomain, key: com.apple.trackpad.scrolling, type: float, value: 0.4412}
+  - {tag: mouse, domain: NSGlobalDomain, key: com.apple.mouse.doubleClickThreshold, type: float, value: 0.8}  # seconds
+  - {tag: mouse, domain: NSGlobalDomain, key: AppleEnableMouseSwipeNavigateWithScrolls, type: bool, value: true}  # swipe between pages
+  - {tag: mouse, domain: com.apple.AppleMultitouchMouse, key: MouseButtonMode, type: string, value: TwoButton}
+  - {tag: mouse, domain: com.apple.driver.AppleBluetoothMultitouch.mouse, key: MouseButtonMode, type: string, value: TwoButton}
+  - {tag: mouse, domain: com.apple.AppleMultitouchMouse, key: MouseOneFingerDoubleTapGesture, type: int, value: 1}
+  - {tag: mouse, domain: com.apple.driver.AppleBluetoothMultitouch.mouse, key: MouseOneFingerDoubleTapGesture, type: int, value: 1}
+  # Three-finger tap off: the trackpad's two domains and the per-host copy.
+  - {tag: mouse, domain: com.apple.AppleMultitouchTrackpad, key: TrackpadThreeFingerTapGesture, type: int, value: 0}
+  - {tag: mouse, domain: com.apple.driver.AppleBluetoothMultitouch.trackpad, key: TrackpadThreeFingerTapGesture, type: int, value: 0}
+  - {tag: mouse, host: currentHost, domain: NSGlobalDomain, key: com.apple.trackpad.threeFingerTapGesture, type: int, value: 0}
+
+  - {tag: finder, domain: com.apple.finder, key: AppleShowAllFiles, type: bool, value: true, restart: Finder}
+  - {tag: finder, domain: NSGlobalDomain, key: AppleShowAllExtensions, type: bool, value: true, restart: Finder}
+  - {tag: finder, domain: com.apple.finder, key: ShowPathbar, type: bool, value: true, restart: Finder}
+  - {tag: finder, domain: com.apple.finder, key: FXPreferredViewStyle, type: string, value: Nlsv, restart: Finder}  # list view
+  - {tag: finder, domain: com.apple.finder, key: FXPreferredGroupBy, type: string, value: Date Last Opened, restart: Finder}
+  - {tag: finder, domain: com.apple.finder, key: ShowHardDrivesOnDesktop, type: bool, value: true, restart: Finder}
+  - {tag: finder, domain: com.apple.finder, key: ShowMountedServersOnDesktop, type: bool, value: true, restart: Finder}
+  # No .DS_Store files on network and USB volumes.
+  - {tag: finder, domain: com.apple.desktopservices, key: DSDontWriteNetworkStores, type: bool, value: true}
+  - {tag: finder, domain: com.apple.desktopservices, key: DSDontWriteUSBStores, type: bool, value: true}
+
+  - {tag: system, domain: NSGlobalDomain, key: AppleInterfaceStyleSwitchesAutomatically, type: bool, value: true}  # light and dark
+  - {tag: system, domain: NSGlobalDomain, key: com.apple.sound.beep.volume, type: float, value: 0}  # alert volume
+  - {tag: system, domain: com.apple.WindowManager, key: HideDesktop, type: bool, value: true}
+
+# Keyboard shortcuts, by their number in com.apple.symbolichotkeys. Others are left alone.
+# `parameters`: character (65535: none), key code, modifier flags.
+common_osx_hotkeys:
+  - {id: 27, enabled: true, parameters: [65535, 48, 524288]}  # next window: Option+Tab
+  - {id: 64, enabled: false, parameters: [32, 49, 1048576]}  # Spotlight search: Cmd+Space
+  - {id: 65, enabled: false, parameters: [32, 49, 1572864]}  # Spotlight window: Cmd+Option+Space
+  - {id: 164, enabled: false, parameters: [65535, 65535, 0]}  # dictation
