@@ -150,6 +150,11 @@ files, and only the packages it adds. `drift.py --check` needs every package, so
 [`ci_scope.py`](scripts/ci_scope.py) chooses. A shared file such as `uv.lock`, or a file it does not know, still gets
 the full test. To run the full test for a branch: `gh workflow run ansible-playbook.yml --ref BRANCH`.
 
+GitHub sometimes has no macOS runner, mostly for macOS 27, and would report such a run as failed. The workflow then
+cancels the run instead, unless something that did run has failed. **A cancelled run or check means that it was not
+tested**: the run's summary says what. Re-run the failed jobs later, or test macOS 27
+[in a local VM](#local-test-in-a-throwaway-vm).
+
 The weekly run re-enables its own workflow so that GitHub does not switch it off after 60 quiet days.
 
 ### Local test in a throwaway VM

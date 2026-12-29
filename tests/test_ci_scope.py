@@ -46,6 +46,7 @@ def test_paths_choose_the_tags(paths: list[str], tags: tuple[str, ...]) -> None:
         ({"common_homebrew_packages": ["git"]}, Scope(("always",))),
         ({"common_homebrew_optional_packages": []}, Scope(("always",))),
         ({"common_something_new": 1}, FULL),
+        ({"common_homebrew_packages": None}, FULL),
     ],
 )
 def test_only_added_packages_are_installed(change: dict, expected: Scope) -> None:

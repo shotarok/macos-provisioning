@@ -116,6 +116,34 @@ jobs:
         if: needs.scope.outputs.full == 'true'
         run: uv run --locked scripts/drift.py --check
 
+  # GitHub counts a run as failed, and mails, when no runner took one of its jobs. A cancelled run sends no mail.
+  no-runner:
+    name: Cancel if no runner came
+    needs: integration
+    # Not always(): that would keep this job running through its own cancel.
+    if: ${{ !cancelled() && needs.integration.result != 'success' && needs.integration.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel the run if all that did not pass never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+          untested=$(gh api "$run/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" --jq '
+            [.jobs[] | select(.status == "completed" and .conclusion != "success" and .conclusion != "skipped")]
+            | if all(.conclusion == "cancelled" and (.runner_name // "") == "") then map(.name) | join(", ") else "" end')
+          [[ -n $untested ]] || exit 0
+
+          gh api --silent --method POST "$run/cancel"
+          message="NOT tested: $untested. No runner took it, so this run is cancelled, not failed. Re-run the failed jobs to try again."
+          echo "::warning title=Not tested::$message"
+          printf '### Not tested\n\n%s\n' "$message" >>"$GITHUB_STEP_SUMMARY"
+          # If this job ends before the cancel arrives, the run can still finish as failed.
+          sleep 300
+
   # GitHub disables scheduled workflows after 60 days without repository activity.
   keepalive:
     name: Keep the schedule enabled
