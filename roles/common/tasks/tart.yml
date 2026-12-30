@@ -6,7 +6,7 @@
 - name: Trust the two Tart formulae, not the whole tap
   ansible.builtin.command: brew trust --formula openai/tools/tart openai/tools/softnet
   register: common_tart_trust
-  changed_when: "'Already trusted' not in common_tart_trust.stdout"
+  changed_when: common_tart_trust.stdout is search('^Trusted', multiline=True)
   tags: tart
 
 - name: Install Tart

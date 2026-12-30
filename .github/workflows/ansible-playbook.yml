@@ -83,11 +83,16 @@ jobs:
           print(*(full | json.loads(os.environ["EXTRA_VARS"])).get(sys.argv[1], []), sep="\n")
           ' "$1" | sort
           }
-          sudo rm -rf /Applications/Firefox.app "/Applications/Google Chrome.app"
-          comm -12 <(listed common_homebrew_packages) <(brew list --formula -1 | sort) | { grep -vx uv || true; } |
+          sudo rm -rf "/Applications/Google Chrome.app"
+          # Files, because bash ignores a failure inside <( ).
+          t=$RUNNER_TEMP
+          listed common_homebrew_packages > "$t/formulae"
+          listed common_homebrew_cask_packages > "$t/casks"
+          brew list --formula -1 | sort > "$t/has-formulae"
+          brew list --cask -1 | sort > "$t/has-casks"
+          comm -12 "$t/formulae" "$t/has-formulae" | { grep -vx uv || true; } |
             xargs brew uninstall --formula --ignore-dependencies
-          comm -12 <(listed common_homebrew_cask_packages) <(brew list --cask -1 | sort) |
-            xargs brew uninstall --cask --force
+          comm -12 "$t/casks" "$t/has-casks" | xargs brew uninstall --cask --force
 
       - name: Check the playbook's syntax
         run: uv run --locked ansible-playbook -i hosts localhost.yml --syntax-check
