@@ -213,6 +213,7 @@ homebrew() {
 cd /tmp
 curl -fsSLO https://github.com/Homebrew/brew/releases/latest/download/Homebrew.pkg
 spctl --assess -vv --type install Homebrew.pkg
+pkgutil --check-signature Homebrew.pkg | grep '1[.] Developer ID Installer: .*(927JGANW46)$'
 # The package installs for the desktop user; name one if nobody is logged in.
 if [ "$(stat -f %Su /dev/console)" != "$USER" ]; then
   sudo defaults write /var/tmp/.homebrew_pkg_user HOMEBREW_PKG_USER "$USER"

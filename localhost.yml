@@ -4,8 +4,6 @@
   # Disable fact gathering for local macOS provisioning - improves performance
   # since we don't need Ansible facts for this playbook
   gather_facts: false
-  vars:
-    me: shotarok
   roles:
     - {role: gitconfig}
     - {role: common}

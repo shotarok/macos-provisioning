@@ -20,11 +20,13 @@ zsh is not set up here. It comes from my dotfiles repository.
    $ xcode-select --install
    ```
 
-2. Install Homebrew from its signed and notarized package. `spctl` must say `accepted`.
+2. Install Homebrew from its signed and notarized package. `spctl` must say `accepted`, and `pkgutil` must print the line of
+   the Homebrew maintainer who signs it.
 
    ```console
    $ curl -fsSLO https://github.com/Homebrew/brew/releases/latest/download/Homebrew.pkg
    $ spctl --assess -vv --type install Homebrew.pkg
+   $ pkgutil --check-signature Homebrew.pkg | grep '1[.] Developer ID Installer: .*(927JGANW46)$'
    $ sudo installer -pkg Homebrew.pkg -target /
    $ eval "$(/opt/homebrew/bin/brew shellenv)"
    ```

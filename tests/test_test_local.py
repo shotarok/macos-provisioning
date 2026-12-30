@@ -21,6 +21,9 @@ case "$1 $2" in
 esac
 """
 
+FAKE_DATE: Final[str] = """#!/bin/bash
+[ "$*" = +%H%M ] && echo "${NOW:-1200}"
+"""
 FAKE_SSH: Final[str] = """#!/bin/sh
 for argument; do last=$argument; done
 case $last in
@@ -62,7 +65,7 @@ def start(
 ) -> Callable[..., subprocess.Popen[str]]:
     binaries = tmp_path / "bin"
     binaries.mkdir()
-    for name, script in (("tart", FAKE_TART), ("ssh", FAKE_SSH)):
+    for name, script in (("tart", FAKE_TART), ("ssh", FAKE_SSH), ("date", FAKE_DATE)):
         (binaries / name).write_text(script)
         (binaries / name).chmod(0o755)
 
@@ -183,10 +186,30 @@ def test_one_vm_at_a_time(
     assert (test_local(**env).returncode, vm_calls(calls)) == (2, [])
 
 
+@pytest.mark.parametrize(
+    ("window", "now", "expected"),
+    [
+        ("05:00-09:00", "0459", 0),
+        ("05:00-09:00", "0859", 3),
+        ("05:00-09:00", "0900", 0),
+        ("23:00-06:00", "2300", 3),
+        ("23:00-06:00", "0559", 3),
+        ("23:00-06:00", "0600", 0),
+    ],
+)
 def test_quiet_hours(
+    test_local: Callable[..., subprocess.CompletedProcess[str]],
+    window: str,
+    now: str,
+    expected: int,
+) -> None:
+    assert test_local(PROVISIONING_QUIET_HOURS=window, NOW=now).returncode == expected
+
+
+def test_force_ignores_quiet_hours(
     test_local: Callable[..., subprocess.CompletedProcess[str]], calls: Path
 ) -> None:
-    all_day = {"PROVISIONING_QUIET_HOURS": "00:00-23:59"}
+    quiet = {"PROVISIONING_QUIET_HOURS": "05:00-07:00", "NOW": "0600"}
 
-    assert (test_local(**all_day).returncode, vm_calls(calls)) == (3, [])
-    assert test_local("--force", **all_day).returncode == 0
+    assert (test_local(**quiet).returncode, vm_calls(calls)) == (3, [])
+    assert test_local("--force", **quiet).returncode == 0

@@ -1,7 +1,3 @@
-# Manually Add
-brew_info/
-cask_info/
-
 # Python
 *.pyc
 __pycache__/

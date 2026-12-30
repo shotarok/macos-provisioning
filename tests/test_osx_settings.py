@@ -12,6 +12,13 @@ import osx_settings as settings
 SETTINGS: Final[dict] = yaml.safe_load(
     (drift.REPO / "roles/common/vars/osx.yml").read_text()
 )
+GROUPS: Final[set[str]] = {
+    task["vars"]["common_osx_tag"]
+    for task in yaml.safe_load(
+        (drift.REPO / "roles/common/tasks/osx-defaults.yml").read_text()
+    )
+    if "common_osx_tag" in task.get("vars", {})
+}
 TYPES: Final[dict[str, tuple[type, ...]]] = {
     "bool": (bool,),
     "int": (int,),
@@ -26,6 +33,7 @@ def test_settings_are_well_formed() -> None:
 
     assert len(places) == len(set(places))
     assert all(type(e["value"]) in TYPES[e["type"]] for e in entries)
+    assert {e["tag"] for e in entries} <= GROUPS
 
 
 LISTED: Final[str] = """# comment
