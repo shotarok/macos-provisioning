@@ -1,6 +1,5 @@
 common_homebrew_packages:
   - act
-  - ansible
   - asdf
   - aspell
   - autojump
@@ -43,7 +42,6 @@ common_homebrew_packages:
   - shellcheck
   - sponge
   - stern
-  - terrascan
   - tfenv
   - the_silver_searcher
   - tmux
