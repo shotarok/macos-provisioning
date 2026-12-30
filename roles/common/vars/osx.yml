@@ -47,6 +47,7 @@ common_osx_defaults:
   - {tag: system, domain: NSGlobalDomain, key: AppleInterfaceStyleSwitchesAutomatically, type: bool, value: true}  # light and dark
   - {tag: system, domain: NSGlobalDomain, key: com.apple.sound.beep.volume, type: float, value: 0}  # alert volume
   - {tag: system, domain: com.apple.WindowManager, key: HideDesktop, type: bool, value: true}
+  - {tag: system, domain: com.apple.WindowManager, key: EnableTiledWindowMargins, type: bool, value: false}  # no gaps between tiled windows
 
 # Keyboard shortcuts, by their number in com.apple.symbolichotkeys. Others are left alone.
 # `parameters`: character (65535: none), key code, modifier flags.
